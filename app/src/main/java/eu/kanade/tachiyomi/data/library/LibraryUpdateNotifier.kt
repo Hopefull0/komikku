@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -28,6 +29,8 @@ import eu.kanade.tachiyomi.util.system.getBitmapOrNull
 import eu.kanade.tachiyomi.util.system.notificationBuilder
 import eu.kanade.tachiyomi.util.system.notify
 import kotlinx.coroutines.DelicateCoroutinesApi
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import tachiyomi.core.common.Constants
 import tachiyomi.core.common.i18n.pluralStringResource
 import tachiyomi.core.common.i18n.stringResource
@@ -48,9 +51,16 @@ class LibraryUpdateNotifier(
 
     private val securityPreferences: SecurityPreferences = Injekt.get(),
     private val sourceManager: SourceManager = Injekt.get(),
+    // KMK -->
+    private val libraryUpdateStatus: LibraryUpdateStatus = Injekt.get(),
+    private val clock: () -> Long = SystemClock::elapsedRealtime,
+    // KMK <--
 ) {
     // KMK -->
-    private val libraryUpdateStatus: LibraryUpdateStatus = Injekt.get()
+    private val progressMutex = Mutex()
+
+    @Volatile
+    private var lastProgressNotifyTime = 0L
     // KMK <--
 
     private val percentFormatter = NumberFormat.getPercentInstance().apply {
@@ -95,29 +105,40 @@ class LibraryUpdateNotifier(
      * @param total the total progress.
      */
     suspend fun showProgressNotification(manga: List<Manga>, current: Int, total: Int) {
-        progressNotificationBuilder
-            .setContentTitle(
-                context.stringResource(
-                    MR.strings.notification_updating_progress,
-                    percentFormatter.format(current.toFloat() / total),
-                ),
-            )
-
         // KMK -->
-        libraryUpdateStatus.updateProgress(current.toFloat() / total)
-        // KMK <--
+        val progress = if (total > 0) current.toFloat() / total else 0f
+        libraryUpdateStatus.updateProgress(progress)
 
-        if (!securityPreferences.hideNotificationContent.get()) {
-            val updatingText = manga.joinToString("\n") { it.title.chop(40) }
-            progressNotificationBuilder.setStyle(NotificationCompat.BigTextStyle().bigText(updatingText))
-        }
-
-        context.notify(
-            Notifications.ID_LIBRARY_PROGRESS,
+        progressMutex.withLock {
+            val now = clock()
+            val shouldNotify = lastProgressNotifyTime == 0L ||
+                current >= total ||
+                now - lastProgressNotifyTime >= PROGRESS_NOTIFICATION_INTERVAL_MS
+            if (!shouldNotify) return@withLock
+            lastProgressNotifyTime = now
+            // KMK <--
             progressNotificationBuilder
-                .setProgress(total, current, false)
-                .build(),
-        )
+                .setContentTitle(
+                    context.stringResource(
+                        MR.strings.notification_updating_progress,
+                        percentFormatter.format(/* KMK --> */ progress /* KMK <-- */),
+                    ),
+                )
+
+            if (!securityPreferences.hideNotificationContent.get()) {
+                val updatingText = manga.joinToString("\n") { it.title.chop(40) }
+                progressNotificationBuilder.setStyle(NotificationCompat.BigTextStyle().bigText(updatingText))
+            }
+
+            context.notify(
+                Notifications.ID_LIBRARY_PROGRESS,
+                progressNotificationBuilder
+                    .setProgress(total, current, false)
+                    .build(),
+            )
+            // KMK -->
+        }
+        // KMK <--
     }
 
     /**
@@ -309,6 +330,9 @@ class LibraryUpdateNotifier(
      * Cancels the progress notification.
      */
     fun cancelProgressNotification() {
+        // KMK -->
+        lastProgressNotifyTime = 0L
+        // KMK <--
         context.cancelNotification(Notifications.ID_LIBRARY_PROGRESS)
     }
 
@@ -410,3 +434,7 @@ private const val NOTIF_MAX_CHAPTERS = 5
 private const val NOTIF_TITLE_MAX_LEN = 45
 private const val NOTIF_ICON_SIZE = 192
 private const val MANGA_PER_SOURCE_QUEUE_WARNING_THRESHOLD = 60
+
+// KMK -->
+internal const val PROGRESS_NOTIFICATION_INTERVAL_MS = 500L
+// KMK <--

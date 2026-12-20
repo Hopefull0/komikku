@@ -56,6 +56,8 @@ interface MangaRepository {
     // SY <--
 
     // KMK -->
+    suspend fun getFavoriteIds(): Set<Long>
+
     suspend fun cleanUnusedNonLibraryManga(excludedIds: Set<Long>, runVacuum: Boolean): Long
     // KMK <--
 }

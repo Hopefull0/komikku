@@ -51,6 +51,12 @@ class MangaRepositoryImpl(
         return handler.awaitList { mangasQueries.getFavorites(MangaMapper::mapManga) }
     }
 
+    // KMK -->
+    override suspend fun getFavoriteIds(): Set<Long> {
+        return handler.awaitList { mangasQueries.getFavoriteIds() }.toHashSet()
+    }
+    // KMK <--
+
     override suspend fun getReadMangaNotInLibrary(): List<Manga> {
         return handler.awaitList { mangasQueries.getReadMangaNotInLibrary(MangaMapper::mapManga) }
     }
