@@ -804,6 +804,160 @@ object ImageUtil {
     private val Bitmap.rect: Rect
         get() = Rect(0, 0, width, height)
     // SY <--
+
+    // KMK -->
+    /**
+     * Re-encodes [file] in place as lossy WebP if doing so reduces its byte size.
+     * Skips animated images and modern formats (AVIF/JXL), and optionally downscales images
+     * wider than [maxWidth].
+     *
+     * @return number of bytes saved (0 if skipped or compressed output was not smaller).
+     */
+    fun compressFileToWebp(
+        file: File,
+        maxWidth: Int = 0,
+        quality: Int = 85,
+    ): Long {
+        if (!file.exists() || !file.isFile) return 0L
+        val originalSize = file.length()
+        if (originalSize <= 0L) return 0L
+
+        return try {
+            val imageType = file.inputStream().buffered().use { getImageType(it) } ?: return 0L
+            if (!shouldCompressType(imageType, maxWidth)) return 0L
+
+            val compressedBytes = encodeStreamToWebpBytes(
+                openStream = { file.inputStream() },
+                alreadyWebp = imageType.format == Format.Webp,
+                maxWidth = maxWidth,
+                quality = quality,
+            ) ?: return 0L
+
+            if (compressedBytes.size >= originalSize) return 0L
+
+            val tmpFile = File(file.parentFile, "${file.name}.webp_tmp")
+            try {
+                tmpFile.outputStream().use { it.write(compressedBytes) }
+                if (!tmpFile.renameTo(file)) {
+                    file.outputStream().use { it.write(compressedBytes) }
+                    tmpFile.delete()
+                }
+                originalSize - compressedBytes.size
+            } catch (e: Exception) {
+                tmpFile.delete()
+                throw e
+            }
+        } catch (e: Throwable) {
+            logcat(LogPriority.WARN, e) { "Failed to compress image ${file.name} to WebP" }
+            0L
+        }
+    }
+
+    /**
+     * Re-encodes [file] in [dir] as lossy WebP (renaming extension to `.webp`) if doing so
+     * reduces its byte size. Returns the resulting [UniFile] (either the new `.webp` file or
+     * the untouched original).
+     */
+    fun compressUniFileToWebp(
+        dir: UniFile,
+        file: UniFile,
+        maxWidth: Int = 0,
+        quality: Int = 85,
+    ): UniFile {
+        val originalName = file.name ?: return file
+        val originalSize = file.length()
+        if (originalSize <= 0L) return file
+
+        return try {
+            val imageType = file.openInputStream().buffered().use { getImageType(it) } ?: return file
+            if (!shouldCompressType(imageType, maxWidth)) return file
+
+            val compressedBytes = encodeStreamToWebpBytes(
+                openStream = { file.openInputStream() },
+                alreadyWebp = imageType.format == Format.Webp,
+                maxWidth = maxWidth,
+                quality = quality,
+            ) ?: return file
+
+            if (compressedBytes.size >= originalSize) return file
+
+            val baseName = originalName.substringBeforeLast('.')
+            val targetName = "$baseName.webp"
+            val tmpFile = dir.createFile("$targetName.tmp") ?: return file
+            try {
+                tmpFile.openOutputStream().use { it.write(compressedBytes) }
+                file.delete()
+                tmpFile.renameTo(targetName)
+                tmpFile
+            } catch (e: Exception) {
+                tmpFile.delete()
+                file
+            }
+        } catch (e: Throwable) {
+            logcat(LogPriority.WARN, e) { "Failed to compress downloaded page $originalName to WebP" }
+            file
+        }
+    }
+
+    private fun shouldCompressType(imageType: tachiyomi.decoder.ImageType, maxWidth: Int): Boolean {
+        if (imageType.isAnimated) return false
+        return when (imageType.format) {
+            Format.Gif, Format.Avif, Format.Jxl -> false
+            Format.Webp -> maxWidth > 0
+            Format.Jpeg, Format.Png, Format.Heif -> true
+            else -> false
+        }
+    }
+
+    private fun encodeStreamToWebpBytes(
+        openStream: () -> InputStream,
+        alreadyWebp: Boolean,
+        maxWidth: Int,
+        quality: Int,
+    ): ByteArray? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        openStream().use { BitmapFactory.decodeStream(it, null, bounds) }
+        val srcWidth = bounds.outWidth
+        val srcHeight = bounds.outHeight
+        if (srcWidth <= 0 || srcHeight <= 0) return null
+        if (alreadyWebp && (maxWidth <= 0 || srcWidth <= maxWidth)) return null
+
+        var sampleSize = 1
+        if (maxWidth > 0 && srcWidth > maxWidth) {
+            while ((srcWidth / (sampleSize * 2)) >= maxWidth) {
+                sampleSize *= 2
+            }
+        }
+
+        val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val decoded = openStream().use { BitmapFactory.decodeStream(it, null, decodeOptions) } ?: return null
+        var scaled: Bitmap? = null
+        return try {
+            val toEncode = if (maxWidth > 0 && decoded.width > maxWidth) {
+                val targetHeight = (decoded.height.toLong() * maxWidth / decoded.width).toInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(decoded, maxWidth, targetHeight, true).also { scaled = it }
+            } else {
+                decoded
+            }
+
+            val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Bitmap.CompressFormat.WEBP_LOSSY
+            } else {
+                @Suppress("DEPRECATION")
+                Bitmap.CompressFormat.WEBP
+            }
+
+            val output = java.io.ByteArrayOutputStream()
+            val ok = toEncode.compress(format, quality.coerceIn(1, 100), output)
+            if (ok) output.toByteArray() else null
+        } finally {
+            if (scaled != null && scaled !== decoded) {
+                scaled?.recycle()
+            }
+            decoded.recycle()
+        }
+    }
+    // KMK <--
 }
 
 val getDisplayMaxHeightInPx: Int

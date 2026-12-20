@@ -694,6 +694,13 @@ object SettingsAdvancedScreen : SearchableSettings {
         return Preference.PreferenceGroup(
             title = stringResource(SYMR.strings.data_saver),
             preferenceItems = persistentListOf(
+                // KMK -->
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = sourcePreferences.autoDataSaverOnMetered,
+                    title = stringResource(KMR.strings.pref_auto_data_saver_metered),
+                    subtitle = stringResource(KMR.strings.pref_auto_data_saver_metered_summary),
+                ),
+                // KMK <--
                 Preference.PreferenceItem.ListPreference(
                     preference = sourcePreferences.dataSaver,
                     entries = persistentMapOf(

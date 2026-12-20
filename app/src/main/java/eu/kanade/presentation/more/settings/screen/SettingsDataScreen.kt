@@ -339,6 +339,15 @@ object SettingsDataScreen : SearchableSettings {
         val context = LocalContext.current
         val scope = rememberCoroutineScope()
         val libraryPreferences = remember { Injekt.get<LibraryPreferences>() }
+        // KMK -->
+        val storagePreferences = remember { Injekt.get<StoragePreferences>() }
+        val coverCache = remember { Injekt.get<eu.kanade.tachiyomi.data.cache.CoverCache>() }
+        val cleanDatabase = remember { Injekt.get<tachiyomi.domain.manga.interactor.CleanDatabase>() }
+        val getFavorites = remember { Injekt.get<GetFavorites>() }
+        val mangaRepository = remember { Injekt.get<tachiyomi.domain.manga.repository.MangaRepository>() }
+        var coverCacheSizeSema by remember { mutableIntStateOf(0) }
+        val coverCacheReadableSize = remember(coverCacheSizeSema) { coverCache.readableSize }
+        // KMK <--
 
         val chapterCache = remember { Injekt.get<ChapterCache>() }
         var cacheReadableSizeSema by remember { mutableIntStateOf(0) }
@@ -407,6 +416,76 @@ object SettingsDataScreen : SearchableSettings {
                     preference = libraryPreferences.autoClearChapterCache,
                     title = stringResource(MR.strings.pref_auto_clear_chapter_cache),
                 ),
+                // KMK -->
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = storagePreferences.compressCovers,
+                    title = stringResource(KMR.strings.pref_compress_covers),
+                    subtitle = stringResource(KMR.strings.pref_compress_covers_summary),
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = stringResource(KMR.strings.pref_optimize_cover_cache),
+                    subtitle = stringResource(KMR.strings.pref_optimize_cover_cache_summary, coverCacheReadableSize),
+                    onClick = {
+                        scope.launchNonCancellable {
+                            try {
+                                val favoriteUrls = getFavorites.await()
+                                    .mapNotNullTo(HashSet()) { it.thumbnailUrl }
+                                val allMangaIds = mangaRepository.getAll()
+                                    .mapTo(HashSet()) { it.id }
+                                val result = coverCache.optimizeCovers(
+                                    favoriteThumbnailUrls = favoriteUrls,
+                                    allMangaIds = allMangaIds,
+                                    compress = storagePreferences.compressCovers.get(),
+                                )
+                                val savedFormatted = android.text.format.Formatter.formatFileSize(
+                                    context,
+                                    result.bytesSaved,
+                                )
+                                withUIContext {
+                                    context.toast(
+                                        context.stringResource(
+                                            KMR.strings.optimize_cover_cache_completed,
+                                            result.orphansDeleted,
+                                            savedFormatted,
+                                        ),
+                                    )
+                                    coverCacheSizeSema++
+                                }
+                            } catch (e: Throwable) {
+                                logcat(LogPriority.ERROR, e)
+                                withUIContext { context.toast(MR.strings.cache_delete_error) }
+                            }
+                        }
+                    },
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = stringResource(KMR.strings.pref_clean_database),
+                    subtitle = stringResource(KMR.strings.pref_clean_database_summary),
+                    onClick = {
+                        scope.launchNonCancellable {
+                            try {
+                                val removedCount = cleanDatabase.await(runVacuum = true)
+                                withUIContext {
+                                    context.toast(
+                                        context.stringResource(
+                                            KMR.strings.clean_database_completed,
+                                            removedCount,
+                                        ),
+                                    )
+                                }
+                            } catch (e: Throwable) {
+                                logcat(LogPriority.ERROR, e)
+                                withUIContext { context.toast(MR.strings.cache_delete_error) }
+                            }
+                        }
+                    },
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = storagePreferences.autoCleanDatabase,
+                    title = stringResource(KMR.strings.pref_auto_clean_database),
+                    subtitle = stringResource(KMR.strings.pref_auto_clean_database_summary),
+                ),
+                // KMK <--
             ),
         )
     }

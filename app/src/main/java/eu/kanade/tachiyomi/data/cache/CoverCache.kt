@@ -98,8 +98,90 @@ class CoverCache(private val context: Context) {
         }
     }
 
+    // KMK -->
+    val readableSize: String
+        get() = android.text.format.Formatter.formatFileSize(
+            context,
+            DiskUtil.getDirectorySize(cacheDir),
+        )
+
+    data class OptimizeResult(
+        val orphansDeleted: Int,
+        val bytesSaved: Long,
+    )
+
+    /**
+     * Deletes cover files that no longer belong to any library manga and optionally compresses
+     * remaining oversized covers to WebP (max 1080px wide, quality 85).
+     */
+    fun optimizeCovers(
+        favoriteThumbnailUrls: Set<String>,
+        allMangaIds: Set<Long>,
+        compress: Boolean,
+    ): OptimizeResult {
+        val validCoverHashes = favoriteThumbnailUrls.mapTo(HashSet(favoriteThumbnailUrls.size)) {
+            DiskUtil.hashKeyForDisk(it)
+        }
+        val validCustomHashes = allMangaIds.mapTo(HashSet(allMangaIds.size)) {
+            DiskUtil.hashKeyForDisk(it.toString())
+        }
+
+        var orphansDeleted = 0
+        var bytesSaved = 0L
+
+        cacheDir.listFiles().orEmpty().forEach { file ->
+            if (!file.isFile) return@forEach
+            if (file.name !in validCoverHashes) {
+                val len = file.length().coerceAtLeast(0L)
+                if (file.delete()) {
+                    orphansDeleted++
+                    bytesSaved += len
+                }
+            } else if (compress) {
+                bytesSaved += tachiyomi.core.common.util.system.ImageUtil.compressFileToWebp(
+                    file = file,
+                    maxWidth = MAX_COVER_WIDTH_PX,
+                    quality = COVER_WEBP_QUALITY,
+                )
+            }
+        }
+
+        customCoverCacheDir.listFiles().orEmpty().forEach { file ->
+            if (!file.isFile) return@forEach
+            if (file.name !in validCustomHashes) {
+                val len = file.length().coerceAtLeast(0L)
+                if (file.delete()) {
+                    orphansDeleted++
+                    bytesSaved += len
+                }
+            } else if (compress) {
+                bytesSaved += tachiyomi.core.common.util.system.ImageUtil.compressFileToWebp(
+                    file = file,
+                    maxWidth = MAX_COVER_WIDTH_PX,
+                    quality = COVER_WEBP_QUALITY,
+                )
+            }
+        }
+
+        return OptimizeResult(orphansDeleted = orphansDeleted, bytesSaved = bytesSaved)
+    }
+
+    fun compressCoverIfNeeded(file: File) {
+        tachiyomi.core.common.util.system.ImageUtil.compressFileToWebp(
+            file = file,
+            maxWidth = MAX_COVER_WIDTH_PX,
+            quality = COVER_WEBP_QUALITY,
+        )
+    }
+    // KMK <--
+
     private fun getCacheDir(dir: String): File {
         return context.getExternalFilesDir(dir)
             ?: File(context.filesDir, dir).also { it.mkdirs() }
     }
 }
+
+// KMK -->
+private const val MAX_COVER_WIDTH_PX = 1080
+private const val COVER_WEBP_QUALITY = 85
+// KMK <--

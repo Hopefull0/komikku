@@ -102,6 +102,15 @@ class AndroidDatabaseHandler(
         )
     }
 
+    // KMK -->
+    override suspend fun vacuum() {
+        withContext(transactionDispatcher) {
+            driver.execute(null, "PRAGMA wal_checkpoint(TRUNCATE)", 0)
+            driver.execute(null, "VACUUM", 0)
+        }
+    }
+    // KMK <--
+
     private suspend fun <T> dispatch(inTransaction: Boolean, block: suspend Database.() -> T): T {
         // Create a transaction if needed and run the calling block inside it.
         if (inTransaction) {

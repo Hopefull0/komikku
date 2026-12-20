@@ -59,6 +59,10 @@ class DownloadPreferences(
 
     // KMK -->
     val downloadCacheRenewInterval: Preference<Int> = preferenceStore.getInt("download_cache_renew_interval", 1)
+
+    val compressDownloadedPages: Preference<Boolean> = preferenceStore.getBoolean("download_compress_pages_webp", false)
+
+    val compressDownloadedPagesQuality: Preference<Int> = preferenceStore.getInt("download_compress_pages_quality", 85)
     // KMK <--
 
     companion object {

@@ -69,6 +69,8 @@ class MangaCoverFetcher(
     private val imageLoader: ImageLoader,
     // KMK -->
     private val uiPreferences: UiPreferences,
+    private val coverCache: CoverCache,
+    private val storagePreferences: tachiyomi.domain.storage.service.StoragePreferences,
     // KMK <--
 ) : Fetcher {
 
@@ -302,6 +304,11 @@ class MangaCoverFetcher(
             cacheFile.sink().buffer().use { output ->
                 output.writeAll(input)
             }
+            // KMK -->
+            if (storagePreferences.compressCovers.get()) {
+                coverCache.compressCoverIfNeeded(cacheFile)
+            }
+            // KMK <--
         } catch (e: Exception) {
             cacheFile.delete()
             throw e
@@ -460,6 +467,7 @@ class MangaCoverFetcher(
 
         // KMK -->
         private val uiPreferences: UiPreferences by injectLazy()
+        private val storagePreferences: tachiyomi.domain.storage.service.StoragePreferences by injectLazy()
         // KMK <--
 
         override fun create(data: Manga, options: Options, imageLoader: ImageLoader): Fetcher {
@@ -478,6 +486,8 @@ class MangaCoverFetcher(
                 imageLoader = imageLoader,
                 // KMK -->
                 uiPreferences = uiPreferences,
+                coverCache = coverCache,
+                storagePreferences = storagePreferences,
                 // KMK <--
             )
         }
@@ -492,6 +502,7 @@ class MangaCoverFetcher(
 
         // KMK -->
         private val uiPreferences: UiPreferences by injectLazy()
+        private val storagePreferences: tachiyomi.domain.storage.service.StoragePreferences by injectLazy()
         // KMK <--
 
         override fun create(data: MangaCover, options: Options, imageLoader: ImageLoader): Fetcher {
@@ -510,6 +521,8 @@ class MangaCoverFetcher(
                 imageLoader = imageLoader,
                 // KMK -->
                 uiPreferences = uiPreferences,
+                coverCache = coverCache,
+                storagePreferences = storagePreferences,
                 // KMK <--
             )
         }

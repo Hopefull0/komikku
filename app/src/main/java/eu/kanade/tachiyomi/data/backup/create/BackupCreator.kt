@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.Uri
 import com.hippo.unifile.UniFile
 import eu.kanade.tachiyomi.BuildConfig
-import eu.kanade.tachiyomi.data.backup.BackupFileValidator
 import eu.kanade.tachiyomi.data.backup.create.creators.CategoriesBackupCreator
 import eu.kanade.tachiyomi.data.backup.create.creators.ExtensionStoresBackupCreator
 import eu.kanade.tachiyomi.data.backup.create.creators.FeedBackupCreator
@@ -129,7 +128,9 @@ class BackupCreator(
             val fileUri = file.uri
 
             // Make sure it's a valid backup file
-            BackupFileValidator(context).validate(fileUri)
+            // KMK -->
+            verifyGzipBackup(fileUri, byteArray.size.toLong())
+            // KMK <--
 
             if (isAutoBackup) {
                 backupPreferences.lastAutoBackupTimestamp.set(Instant.now().toEpochMilli())
@@ -142,6 +143,31 @@ class BackupCreator(
             throw e
         }
     }
+
+    // KMK -->
+    /**
+     * Streams the written Gzip backup through an 8 KiB buffer to verify the Gzip header, CRC32
+     * checksum, and uncompressed payload length without allocating a second full protobuf copy.
+     */
+    private fun verifyGzipBackup(uri: Uri, expectedUncompressedSize: Long) {
+        val stream = context.contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException(context.stringResource(MR.strings.create_backup_file_error))
+        var totalRead = 0L
+        stream.use { input ->
+            java.util.zip.GZIPInputStream(input, 8 * 1024).use { gzip ->
+                val buffer = ByteArray(8 * 1024)
+                while (true) {
+                    val read = gzip.read(buffer)
+                    if (read == -1) break
+                    totalRead += read
+                }
+            }
+        }
+        if (totalRead != expectedUncompressedSize) {
+            throw IllegalStateException(context.stringResource(MR.strings.create_backup_file_error))
+        }
+    }
+    // KMK <--
 
     suspend fun backupCategories(options: BackupOptions): List<BackupCategory> {
         if (!options.categories) return emptyList()

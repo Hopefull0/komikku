@@ -33,8 +33,21 @@ interface DataSaver {
     }
 }
 
-fun DataSaver(source: Source, preferences: SourcePreferences): DataSaver {
-    val dataSaver = preferences.dataSaver.get()
+fun DataSaver(
+    source: Source,
+    preferences: SourcePreferences,
+    // KMK -->
+    isMetered: Boolean = false,
+    // KMK <--
+): DataSaver {
+    // KMK -->
+    val configured = preferences.dataSaver.get()
+    val dataSaver = if (configured == NONE && isMetered && preferences.autoDataSaverOnMetered.get()) {
+        WSRV_NL
+    } else {
+        configured
+    }
+    // KMK <--
     if (dataSaver != NONE && source.id.toString() in preferences.dataSaverExcludedSources.get()) {
         return DataSaver.NoOp
     }

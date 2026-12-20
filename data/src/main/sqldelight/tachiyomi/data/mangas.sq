@@ -209,6 +209,51 @@ AND (
      SELECT DISTINCT manga_id FROM merged WHERE manga_id != merge_id
 );
 
+-- KMK -->
+countUnusedNonLibraryManga:
+SELECT COUNT(*)
+FROM mangas
+WHERE favorite = 0
+AND _id NOT IN :excludedIds
+AND _id NOT IN (
+    SELECT DISTINCT manga_id
+    FROM chapters
+    WHERE read = 1
+    OR bookmark = 1
+    OR last_page_read != 0
+)
+AND _id NOT IN (
+    SELECT DISTINCT chapters.manga_id
+    FROM history
+    JOIN chapters ON history.chapter_id = chapters._id
+    WHERE history.last_read > 0
+)
+AND _id NOT IN (SELECT DISTINCT manga_id FROM manga_sync)
+AND _id NOT IN (SELECT DISTINCT manga_id FROM merged WHERE manga_id IS NOT NULL)
+AND _id NOT IN (SELECT DISTINCT merge_id FROM merged);
+
+deleteUnusedNonLibraryManga:
+DELETE FROM mangas
+WHERE favorite = 0
+AND _id NOT IN :excludedIds
+AND _id NOT IN (
+    SELECT DISTINCT manga_id
+    FROM chapters
+    WHERE read = 1
+    OR bookmark = 1
+    OR last_page_read != 0
+)
+AND _id NOT IN (
+    SELECT DISTINCT chapters.manga_id
+    FROM history
+    JOIN chapters ON history.chapter_id = chapters._id
+    WHERE history.last_read > 0
+)
+AND _id NOT IN (SELECT DISTINCT manga_id FROM manga_sync)
+AND _id NOT IN (SELECT DISTINCT manga_id FROM merged WHERE manga_id IS NOT NULL)
+AND _id NOT IN (SELECT DISTINCT merge_id FROM merged);
+-- KMK <--
+
 insert:
 INSERT INTO mangas(source, url, artist, author, description, genre, title, status, thumbnail_url, favorite, last_update, next_update, initialized, viewer, chapter_flags, cover_last_modified, date_added, update_strategy, calculate_interval, last_modified_at, version, notes, memo)
 VALUES (:source, :url, :artist, :author, :description, :genre, :title, :status, :thumbnailUrl, :favorite, :lastUpdate, :nextUpdate, :initialized, :viewerFlags, :chapterFlags, :coverLastModified, :dateAdded, :updateStrategy, :calculateInterval, 0, :version, :notes, :memo);

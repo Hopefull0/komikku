@@ -225,6 +225,10 @@ private class ClearDatabaseScreenModel : StateScreenModel<ClearDatabaseScreenMod
     private val getSourcesWithNonLibraryManga: GetSourcesWithNonLibraryManga = Injekt.get()
     private val database: Database = Injekt.get()
 
+    // KMK -->
+    private val databaseHandler: tachiyomi.data.DatabaseHandler = Injekt.get()
+    // KMK <--
+
     init {
         screenModelScope.launchIO {
             getSourcesWithNonLibraryManga.subscribe()
@@ -244,6 +248,9 @@ private class ClearDatabaseScreenModel : StateScreenModel<ClearDatabaseScreenMod
         val state = state.value as? State.Ready ?: return@withNonCancellableContext
         database.mangasQueries.deleteNonLibraryManga(state.selection, keepReadManga.toLong())
         database.historyQueries.removeResettedHistory()
+        // KMK -->
+        databaseHandler.vacuum()
+        // KMK <--
     }
 
     fun toggleSelection(source: Source) = mutableState.update { state ->

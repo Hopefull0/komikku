@@ -216,4 +216,22 @@ class MangaRepositoryImpl(
         return handler.awaitList { libraryViewQueries.readMangaNonLibrary(MangaMapper::mapLibraryManga) }
     }
     // SY <--
+
+    // KMK -->
+    override suspend fun cleanUnusedNonLibraryManga(excludedIds: Set<Long>, runVacuum: Boolean): Long {
+        val safeExcluded = excludedIds.ifEmpty { setOf(-1L) }
+        val removedCount = handler.await(inTransaction = true) {
+            val count = mangasQueries.countUnusedNonLibraryManga(safeExcluded).executeAsOne()
+            if (count > 0L) {
+                mangasQueries.deleteUnusedNonLibraryManga(safeExcluded)
+            }
+            historyQueries.removeResettedHistory()
+            count
+        }
+        if (runVacuum) {
+            handler.vacuum()
+        }
+        return removedCount
+    }
+    // KMK <--
 }

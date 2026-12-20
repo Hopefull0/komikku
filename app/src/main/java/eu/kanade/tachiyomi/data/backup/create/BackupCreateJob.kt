@@ -55,6 +55,18 @@ class BackupCreateJob(private val context: Context, workerParams: WorkerParamete
             val location = BackupCreator(context, isAutoBackup).backup(uri, options)
             if (!isAutoBackup) {
                 notifier.showBackupComplete(UniFile.fromUri(context, location.toUri())!!)
+            } else {
+                // KMK -->
+                val storagePreferences = Injekt.get<tachiyomi.domain.storage.service.StoragePreferences>()
+                if (storagePreferences.autoCleanDatabase.get()) {
+                    try {
+                        val cleanDatabase = Injekt.get<tachiyomi.domain.manga.interactor.CleanDatabase>()
+                        cleanDatabase.await(runVacuum = true)
+                    } catch (e: Exception) {
+                        logcat(LogPriority.WARN, e) { "Automatic database cleanup failed" }
+                    }
+                }
+                // KMK <--
             }
             Result.success()
         } catch (e: Exception) {

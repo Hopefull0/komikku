@@ -157,6 +157,8 @@ class SourcePreferences(
     // KMK -->
     val relatedMangas: Preference<Boolean> = preferenceStore.getBoolean("related_mangas", true)
 
+    val autoDataSaverOnMetered: Preference<Boolean> = preferenceStore.getBoolean("auto_data_saver_on_metered", false)
+
     companion object {
         const val PINNED_SOURCES_PREF_KEY = "pinned_catalogues"
     }

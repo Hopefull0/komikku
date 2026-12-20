@@ -42,6 +42,10 @@ object SettingsDownloadScreen : SearchableSettings {
         val downloadPreferences = remember { Injekt.get<DownloadPreferences>() }
         val parallelSourceLimit by downloadPreferences.parallelSourceLimit.collectAsState()
         val parallelPageLimit by downloadPreferences.parallelPageLimit.collectAsState()
+        // KMK -->
+        val compressDownloadedPages by downloadPreferences.compressDownloadedPages.collectAsState()
+        val compressDownloadedPagesQuality by downloadPreferences.compressDownloadedPagesQuality.collectAsState()
+        // KMK <--
         return listOf(
             Preference.PreferenceItem.SwitchPreference(
                 preference = downloadPreferences.downloadOnlyOverWifi,
@@ -56,6 +60,20 @@ object SettingsDownloadScreen : SearchableSettings {
                 title = stringResource(MR.strings.split_tall_images),
                 subtitle = stringResource(MR.strings.split_tall_images_summary),
             ),
+            // KMK -->
+            Preference.PreferenceItem.SwitchPreference(
+                preference = downloadPreferences.compressDownloadedPages,
+                title = stringResource(KMR.strings.pref_compress_downloaded_pages),
+                subtitle = stringResource(KMR.strings.pref_compress_downloaded_pages_summary),
+            ),
+            Preference.PreferenceItem.SliderPreference(
+                value = compressDownloadedPagesQuality,
+                valueRange = 50..95,
+                title = stringResource(KMR.strings.pref_compress_downloaded_pages_quality),
+                enabled = compressDownloadedPages,
+                onValueChanged = { downloadPreferences.compressDownloadedPagesQuality.set(it) },
+            ),
+            // KMK <--
             Preference.PreferenceItem.SliderPreference(
                 value = parallelSourceLimit,
                 valueRange = 1..10,

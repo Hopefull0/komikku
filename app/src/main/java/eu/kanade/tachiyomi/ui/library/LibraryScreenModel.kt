@@ -792,15 +792,34 @@ class LibraryScreenModel(
     }
 
     private fun getFavoritesFlow(): Flow<List<LibraryItem>> {
+        // KMK -->
+        val preferencesFlow = getLibraryItemPreferencesFlow()
+        val downloadChangesFlow = preferencesFlow
+            .map { it.downloadBadge || it.globalFilterDownloaded || it.filterDownloaded != TriState.DISABLED }
+            .distinctUntilChanged()
+            .flatMapLatest { needsDownloadInfo ->
+                if (needsDownloadInfo) {
+                    downloadCache.changes
+                } else {
+                    flowOf(Unit)
+                }
+            }
+        // KMK <--
         return combine(
             getLibraryManga.subscribe(),
-            getLibraryItemPreferencesFlow(),
-            downloadCache.changes,
+            // KMK -->
+            preferencesFlow,
+            downloadChangesFlow,
+            // KMK <--
         ) { libraryManga, preferences, _ ->
             libraryManga.map { manga ->
                 // Display mode based on user preference: take it from global library setting or category
                 // KMK -->
-                val source = sourceManager.getOrStub(manga.manga.source)
+                val source = if (preferences.sourceBadge || preferences.languageBadge) {
+                    sourceManager.getOrStub(manga.manga.source)
+                } else {
+                    null
+                }
                 // KMK <--
                 LibraryItem(
                     libraryManga = manga,
@@ -829,7 +848,9 @@ class LibraryScreenModel(
                         false
                     },
                     sourceLanguage = if (preferences.languageBadge) {
-                        sourceManager.getOrStub(manga.manga.source).lang
+                        // KMK -->
+                        source!!.lang
+                        // KMK <--
                     } else {
                         ""
                     },
@@ -837,7 +858,7 @@ class LibraryScreenModel(
                     useLangIcon = preferences.useLangIcon,
                     source = if (preferences.sourceBadge) {
                         DomainSource(
-                            source.id,
+                            source!!.id,
                             source.lang,
                             source.name,
                             supportsLatest = false,

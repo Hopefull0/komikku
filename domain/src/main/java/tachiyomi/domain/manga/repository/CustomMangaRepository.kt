@@ -7,4 +7,8 @@ interface CustomMangaRepository {
     fun get(mangaId: Long): CustomMangaInfo?
 
     fun set(mangaInfo: CustomMangaInfo)
+
+    // KMK -->
+    fun getAllIds(): Set<Long> = emptySet()
+    // KMK <--
 }

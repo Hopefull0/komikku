@@ -14,6 +14,10 @@ class CustomMangaRepositoryImpl(context: Context) : CustomMangaRepository {
 
     override fun get(mangaId: Long) = customMangaMap[mangaId]
 
+    // KMK -->
+    override fun getAllIds(): Set<Long> = customMangaMap.keys.toSet()
+    // KMK <--
+
     private fun fetchCustomData(): MutableMap<Long, CustomMangaInfo> {
         if (!editJson.exists() || !editJson.isFile) return mutableMapOf()
 

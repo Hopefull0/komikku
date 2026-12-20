@@ -51,4 +51,8 @@ interface DatabaseHandler {
         countQuery: Database.() -> Query<Long>,
         queryProvider: Database.(Long, Long) -> Query<T>,
     ): PagingSource<Long, T>
+
+    // KMK -->
+    suspend fun vacuum() {}
+    // KMK <--
 }

@@ -54,4 +54,8 @@ interface MangaRepository {
 
     suspend fun getReadMangaNotInLibraryView(): List<LibraryManga>
     // SY <--
+
+    // KMK -->
+    suspend fun cleanUnusedNonLibraryManga(excludedIds: Set<Long>, runVacuum: Boolean): Long
+    // KMK <--
 }

@@ -68,6 +68,7 @@ import eu.kanade.tachiyomi.ui.manga.RelatedManga.Companion.sorted
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.util.chapter.getNextUnread
 import eu.kanade.tachiyomi.util.removeCovers
+import eu.kanade.tachiyomi.util.system.connectivityManager
 import eu.kanade.tachiyomi.util.system.getBitmapOrNull
 import eu.kanade.tachiyomi.util.system.toast
 import exh.debug.DebugToggles
@@ -484,7 +485,13 @@ class MangaScreenModel(
                     showMergeWithAnother = smartSearched,
                     mergedData = mergedData,
                     meta = raiseMetadata(meta, source),
-                    pagePreviewsState = if (source.getMainSource() is PagePreviewSource) {
+                    pagePreviewsState = if (
+                        source.getMainSource() is PagePreviewSource &&
+                        // KMK -->
+                        uiPreferences.previewsRowCount.get() > 0 &&
+                        !(sourcePreferences.autoDataSaverOnMetered.get() && context.connectivityManager.isActiveNetworkMetered)
+                        // KMK <--
+                    ) {
                         getPagePreviews(manga, source)
                         PagePreviewState.Loading
                     } else {
@@ -1158,7 +1165,9 @@ class MangaScreenModel(
      */
     internal suspend fun fetchRelatedMangasFromSource(onDemand: Boolean = false, onFinish: (() -> Unit)? = null) {
         val expandRelatedMangas = uiPreferences.expandRelatedMangas.get()
-        if ((!onDemand && !expandRelatedMangas) || manga?.source == MERGED_SOURCE_ID) return
+        val isMeteredDataSaver =
+            sourcePreferences.autoDataSaverOnMetered.get() && context.connectivityManager.isActiveNetworkMetered
+        if ((!onDemand && (!expandRelatedMangas || isMeteredDataSaver)) || manga?.source == MERGED_SOURCE_ID) return
 
         // start fetching related mangas
         setRelatedMangasFetchedStatus(false)

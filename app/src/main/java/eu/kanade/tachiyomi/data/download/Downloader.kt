@@ -503,7 +503,10 @@ class Downloader(
             // When the page is ready, set page path, progress (just in case) and status
             splitTallImageIfNeeded(page, tmpDir)
 
-            page.uri = file.uri
+            // KMK -->
+            val finalFile = compressDownloadedPageIfNeeded(filename, tmpDir, file)
+            page.uri = finalFile.uri
+            // KMK <--
             page.progress = 100
             page.status = Page.State.Ready
         } catch (e: Throwable) {
@@ -616,6 +619,30 @@ class Downloader(
         }
     }
 
+    // KMK -->
+    private fun compressDownloadedPageIfNeeded(filename: String, tmpDir: UniFile, fallbackFile: UniFile): UniFile {
+        if (!downloadPreferences.compressDownloadedPages.get()) return fallbackFile
+        val quality = downloadPreferences.compressDownloadedPagesQuality.get()
+        val matchingFiles = tmpDir.listFiles().orEmpty().filter {
+            val name = it.name.orEmpty()
+            name.startsWith("$filename.") || name.startsWith("${filename}__")
+        }
+        if (matchingFiles.isEmpty()) return fallbackFile
+        var resultFile = fallbackFile
+        matchingFiles.forEachIndexed { index, target ->
+            val compressed = ImageUtil.compressUniFileToWebp(
+                dir = tmpDir,
+                file = target,
+                quality = quality,
+            )
+            if (index == 0) {
+                resultFile = compressed
+            }
+        }
+        return resultFile
+    }
+    // KMK <--
+
     /**
      * Checks if the download was successful.
      *
@@ -641,7 +668,9 @@ class Downloader(
                 fileName in listOf(COMIC_INFO_FILE, NOMEDIA_FILE) -> false
                 fileName.endsWith(".tmp") -> false
                 // Only count the first split page and not the others
-                fileName.contains("__") && !fileName.endsWith("__001.jpg") -> false
+                // KMK -->
+                fileName.contains("__") && !fileName.substringBeforeLast('.').endsWith("__001") -> false
+                // KMK <--
                 else -> true
             }
         }

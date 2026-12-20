@@ -14,4 +14,10 @@ class StoragePreferences(
         Preference.appStateKey("storage_dir"),
         folderProvider.path(),
     )
+
+    // KMK -->
+    val autoCleanDatabase: Preference<Boolean> = preferenceStore.getBoolean("pref_auto_clean_database", true)
+
+    val compressCovers: Preference<Boolean> = preferenceStore.getBoolean("pref_compress_covers", false)
+    // KMK <--
 }

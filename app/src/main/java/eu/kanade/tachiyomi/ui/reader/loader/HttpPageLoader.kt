@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.reader.loader
 
+import android.app.Application
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.data.cache.ChapterCache
 import eu.kanade.tachiyomi.data.database.models.toDomainChapter
@@ -8,6 +9,7 @@ import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
+import eu.kanade.tachiyomi.util.system.connectivityManager
 import exh.source.isEhBasedSource
 import exh.util.DataSaver
 import exh.util.DataSaver.Companion.getImage
@@ -48,6 +50,9 @@ internal class HttpPageLoader(
     private val readerPreferences: ReaderPreferences = Injekt.get(),
     sourcePreferences: SourcePreferences = Injekt.get(),
     // SY <--
+    // KMK -->
+    context: Application = Injekt.get(),
+    // KMK <--
 ) : PageLoader() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -57,10 +62,23 @@ internal class HttpPageLoader(
      */
     private val queue = PriorityBlockingQueue<PriorityPage>()
 
-    private val preloadSize = /* SY --> */ readerPreferences.preloadSize.get() // SY <--
+    // KMK -->
+    private val isMeteredNetwork = context.connectivityManager.isActiveNetworkMetered
+    private val isMeteredDataSaver = sourcePreferences.autoDataSaverOnMetered.get() && isMeteredNetwork
+    // KMK <--
+
+    private val preloadSize = /* SY --> */ readerPreferences.preloadSize.get()/* KMK --> */
+        .let { if (isMeteredDataSaver) min(it, METERED_PRELOAD_LIMIT) else it }
+    // KMK <-- // SY <--
 
     // SY -->
-    private val dataSaver = DataSaver(source, sourcePreferences)
+    private val dataSaver = DataSaver(
+        source,
+        sourcePreferences,
+        // KMK -->
+        isMetered = isMeteredNetwork,
+        // KMK <--
+    )
     // SY <--
 
     // KMK -->
@@ -131,7 +149,7 @@ internal class HttpPageLoader(
             // Don't trust sources and use our own indexing
             ReaderPage(index, page.url, page.imageUrl)
         }
-        if (readerPreferences.aggressivePageLoading.get()) {
+        if (/* KMK --> */ !isMeteredDataSaver && /* KMK <-- */ readerPreferences.aggressivePageLoading.get()) {
             rp.forEach {
                 if (it.status == Page.State.Queue) {
                     queue.offer(PriorityPage(it, 0))
@@ -313,6 +331,12 @@ internal class HttpPageLoader(
         }
     }
     // EXH <--
+
+    // KMK -->
+    companion object {
+        private const val METERED_PRELOAD_LIMIT = 2
+    }
+    // KMK <--
 }
 
 /**
