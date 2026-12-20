@@ -21,6 +21,7 @@ import okio.BufferedSource
 import okio.buffer
 import okio.gzip
 import tachiyomi.core.common.util.system.logcat
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
 
 class ExtensionStoreService(
@@ -28,6 +29,17 @@ class ExtensionStoreService(
     private val json: Json,
     private val protoBuf: ProtoBuf,
 ) {
+    // KMK -->
+    // One-shot cache of freshly fetched stores with embedded extension lists, consumed by the
+    // immediate getExtensions() call during checkForUpdates() to avoid downloading indexUrl twice.
+    private data class PrefetchedStore(
+        val fetchedAtMillis: Long,
+        val store: NetworkExtensionStore,
+    )
+
+    private val prefetchedStores = ConcurrentHashMap<String, PrefetchedStore>()
+    // KMK <--
+
     suspend fun fetch(indexUrl: String): Result<ExtensionStore> {
         var updatedIndexUrl: String = indexUrl
         return try {
@@ -62,6 +74,20 @@ class ExtensionStoreService(
                     return fetch(networkStore.indexV2)
                 }
 
+                // KMK -->
+                if (networkStore is NetworkExtensionStore &&
+                    networkStore.extensionListUrl == null &&
+                    networkStore.extensionList != null
+                ) {
+                    prefetchedStores[updatedIndexUrl] = PrefetchedStore(
+                        fetchedAtMillis = System.currentTimeMillis(),
+                        store = networkStore,
+                    )
+                } else {
+                    prefetchedStores.remove(updatedIndexUrl)
+                }
+                // KMK <--
+
                 networkStore.toExtensionStore(updatedIndexUrl)
             }
             Result.success(store)
@@ -93,29 +119,27 @@ class ExtensionStoreService(
                 }
             } else if (!store.isLegacy) {
                 // KMK -->
-                network.client.newCall(GET(store.indexUrl)).awaitSuccess().use { response ->
+                val prefetched = prefetchedStores.remove(store.indexUrl)
+                    ?.takeIf { System.currentTimeMillis() - it.fetchedAtMillis <= PREFETCH_TTL_MILLIS }
+                    ?.store
+                val fetched = prefetched ?: network.client.newCall(GET(store.indexUrl)).awaitSuccess().use { response ->
                     val source = response.body.source().decompressIfGzipped()
-                    // KMK <--
                     when (source.peek().readByte()) {
                         // "{..."
                         0x7B.toByte() -> json.decodeFromBufferedSource<NetworkExtensionStore>(source)
                         else -> protoBuf.decodeFromByteArray<NetworkExtensionStore>(source.readByteArray())
                     }
-                        // KMK -->
-                        // The extensions are listed under the saved store's signing key, so only accept
-                        // them if the index is still signed by that key. Otherwise the URL serves another
-                        // store now, and a refresh of the store decides what to do with it.
-                        .also { fetched ->
-                            if (store.signingKey != NO_SIGNING_KEY && fetched.signingKey != store.signingKey) {
-                                throw ExtensionStoreChangedException(
-                                    ChangedExtensionStore(store, servedName = fetched.name),
-                                )
-                            }
-                        }
-                        // KMK <--
-                        .extensionList!!
-                        .toAvailableExtensions(store)
                 }
+                // The extensions are listed under the saved store's signing key, so only accept
+                // them if the index is still signed by that key. Otherwise the URL serves another
+                // store now, and a refresh of the store decides what to do with it.
+                if (store.signingKey != NO_SIGNING_KEY && fetched.signingKey != store.signingKey) {
+                    throw ExtensionStoreChangedException(
+                        ChangedExtensionStore(store, servedName = fetched.name),
+                    )
+                }
+                fetched.extensionList!!.toAvailableExtensions(store)
+                // KMK <--
             } else {
                 val storeBaseUrl = store.indexUrl.removeSuffix("/repo.json")
                 // KMK -->
@@ -145,4 +169,10 @@ class ExtensionStoreService(
 
         return if (isGzip) gzip().buffer() else this
     }
+
+    // KMK -->
+    companion object {
+        private const val PREFETCH_TTL_MILLIS = 60_000L
+    }
+    // KMK <--
 }

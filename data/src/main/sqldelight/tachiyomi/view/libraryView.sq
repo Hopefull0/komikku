@@ -27,6 +27,14 @@ LEFT JOIN (
         -- KMK <--
         excluded_scanlators.scanlator AS ex_scanlator
     FROM chapters
+    -- KMK -->
+    JOIN (
+        SELECT _id FROM mangas WHERE favorite = 1
+        UNION
+        SELECT DISTINCT manga_id FROM chapters WHERE read = 1
+    ) AS TARGET
+    ON chapters.manga_id = TARGET._id
+    -- KMK <--
     LEFT JOIN excluded_scanlators
     ON chapters.manga_id = excluded_scanlators.manga_id
     AND chapters.scanlator = excluded_scanlators.scanlator
@@ -43,7 +51,9 @@ LEFT JOIN (
 ) AS MC
 ON MC.manga_id = M._id
 WHERE M.source <> 6969
-UNION
+-- KMK -->
+UNION ALL
+-- KMK <--
 SELECT
     M.*,
     coalesce(C.total, 0) AS totalCount,
@@ -77,13 +87,15 @@ LEFT JOIN(
         -- KMK <--
         excluded_scanlators.scanlator AS ex_scanlator
     FROM chapters
+    -- KMK -->
+    JOIN merged ME
+    ON ME.manga_id = chapters.manga_id
+    -- KMK <--
     LEFT JOIN excluded_scanlators
     ON chapters.manga_id = excluded_scanlators.manga_id
     AND chapters.scanlator = excluded_scanlators.scanlator
     LEFT JOIN history
     ON chapters._id = history.chapter_id
-    LEFT JOIN merged ME
-    ON ME.manga_id = chapters.manga_id
     WHERE ex_scanlator IS NULL
     GROUP BY ME.merge_id
 ) AS C

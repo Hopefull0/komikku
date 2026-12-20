@@ -88,9 +88,9 @@ import mihon.core.common.utils.mutate
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.preference.CheckboxState
 import tachiyomi.core.common.preference.TriState
-import tachiyomi.core.common.util.lang.compareToWithCollator
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.lang.launchNonCancellable
+import tachiyomi.core.common.util.lang.toCollationKey
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.domain.category.interactor.GetCategories
@@ -635,11 +635,24 @@ class LibraryScreenModel(
         }
         // SY <--
 
-        val sortAlphabetically: (LibraryItem, LibraryItem) -> Int = { manga1, manga2 ->
-            val title1 = manga1.libraryManga.manga.title.lowercase()
-            val title2 = manga2.libraryManga.manga.title.lowercase()
-            title1.compareToWithCollator(title2)
+        // KMK -->
+        val collationKeys by lazy {
+            HashMap<Long, java.text.CollationKey>(favoritesById.size).also { map ->
+                favoritesById.forEach { (id, item) ->
+                    map[id] = item.libraryManga.manga.title.lowercase().toCollationKey()
+                }
+            }
         }
+        val sortAlphabetically: (LibraryItem, LibraryItem) -> Int = { manga1, manga2 ->
+            val key1 = collationKeys.getOrPut(manga1.id) {
+                manga1.libraryManga.manga.title.lowercase().toCollationKey()
+            }
+            val key2 = collationKeys.getOrPut(manga2.id) {
+                manga2.libraryManga.manga.title.lowercase().toCollationKey()
+            }
+            key1.compareTo(key2)
+        }
+        // KMK <--
 
         val defaultTrackerScoreSortValue = -1.0
         val trackerScores by lazy {

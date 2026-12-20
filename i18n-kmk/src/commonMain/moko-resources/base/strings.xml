@@ -244,4 +244,23 @@
     <string name="pref_discord_show_download_button_summary">Displays a button to download the app</string>
     <string name="pref_discord_show_discord_button">Show Discord Button</string>
     <string name="pref_discord_show_discord_button_summary">Displays a button to join the Discord server</string>
+
+    <!-- Performance, Data & Storage Optimizations -->
+    <string name="pref_sync_only_on_wifi">Sync only on Wi-Fi</string>
+    <string name="pref_sync_only_on_wifi_summary">Avoid syncing automatically over metered mobile networks</string>
+    <string name="pref_clean_database">Optimize database</string>
+    <string name="pref_clean_database_summary">Remove untouched non-library entries and reclaim disk space</string>
+    <string name="clean_database_completed">Optimized database: removed %1$d unused entries</string>
+    <string name="pref_auto_clean_database">Automatically clean unused entries</string>
+    <string name="pref_auto_clean_database_summary">Prune untouched non-library entries during automatic backups</string>
+    <string name="pref_compress_covers">Compress saved covers</string>
+    <string name="pref_compress_covers_summary">Convert new library covers to WebP (max 1080px wide) to save storage</string>
+    <string name="pref_optimize_cover_cache">Optimize cover storage</string>
+    <string name="pref_optimize_cover_cache_summary">Remove orphaned covers and compress oversized library covers (%1$s used)</string>
+    <string name="optimize_cover_cache_completed">Removed %1$d orphaned covers and saved %2$s</string>
+    <string name="pref_compress_downloaded_pages">Compress downloaded pages</string>
+    <string name="pref_compress_downloaded_pages_summary">Convert downloaded pages to WebP on-device before saving (skips animations and keeps original if smaller)</string>
+    <string name="pref_compress_downloaded_pages_quality">Downloaded page WebP quality</string>
+    <string name="pref_auto_data_saver_metered">Auto data saver on metered networks</string>
+    <string name="pref_auto_data_saver_metered_summary">Cap reader preload to 2 pages, pause aggressive preloading &amp; page previews, and enable Data Saver on cellular networks</string>
 </resources>

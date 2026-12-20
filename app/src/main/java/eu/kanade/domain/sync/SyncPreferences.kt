@@ -116,5 +116,10 @@ class SyncPreferences(
         Preference.appStateKey("pref_show_syncing_progress_banner_key"),
         true,
     )
+
+    val syncOnlyOnWifi: Preference<Boolean> = preferenceStore.getBoolean(
+        "pref_sync_only_on_wifi",
+        false,
+    )
     // KMK <--
 }

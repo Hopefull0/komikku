@@ -908,6 +908,17 @@ object SettingsDataScreen : SearchableSettings {
                         true
                     },
                 ),
+                // KMK -->
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = syncPreferences.syncOnlyOnWifi,
+                    title = stringResource(KMR.strings.pref_sync_only_on_wifi),
+                    subtitle = stringResource(KMR.strings.pref_sync_only_on_wifi_summary),
+                    onValueChanged = {
+                        SyncDataJob.setupTask(context)
+                        true
+                    },
+                ),
+                // KMK <--
                 Preference.PreferenceItem.InfoPreference(
                     stringResource(SYMR.strings.last_synchronization, relativeTimeSpanString(lastSync)),
                 ),

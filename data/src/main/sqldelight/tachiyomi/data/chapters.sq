@@ -25,6 +25,11 @@ CREATE TABLE chapters(
 CREATE INDEX chapters_manga_id_index ON chapters(manga_id);
 CREATE INDEX chapters_unread_by_manga_index ON chapters(manga_id, read) WHERE read = 0;
 CREATE INDEX idx_chapters_url ON chapters(url);
+-- KMK -->
+CREATE INDEX idx_chapters_read_manga_id ON chapters(read, manga_id) WHERE read = 1;
+CREATE INDEX idx_chapters_date_upload ON chapters(date_upload);
+CREATE INDEX idx_chapters_manga_id_date_fetch ON chapters(manga_id, date_fetch DESC);
+-- KMK <--
 
 CREATE TRIGGER update_last_modified_at_chapters
 AFTER UPDATE ON chapters

@@ -24,7 +24,9 @@ ON mangas._id = excluded_scanlators.manga_id
 AND chapters.scanlator = excluded_scanlators.scanlator
 WHERE favorite = 1 AND source <> 6969
 AND date_fetch > date_added
-UNION
+-- KMK -->
+UNION ALL
+-- KMK <--
 SELECT
     mangas._id AS mangaId,
     mangas.title AS mangaTitle,

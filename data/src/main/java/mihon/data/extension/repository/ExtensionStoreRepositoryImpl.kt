@@ -54,8 +54,13 @@ class ExtensionStoreRepositoryImpl(
             }
                 .associateBy { it.indexUrl }
                 .toMutableMap()
-            savedStores.values.toList().forEach { store ->
-                service.fetch(store.indexUrl)
+            val fetchedStores = supervisorScope {
+                savedStores.values.toList()
+                    .map { store -> async { store to service.fetch(store.indexUrl) } }
+                    .awaitAll()
+            }
+            fetchedStores.forEach { (store, result) ->
+                result
                     // KMK <--
                     .mapCatching {
                         // KMK -->
