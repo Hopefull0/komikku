@@ -61,7 +61,15 @@ object WebViewUtil {
         return context.packageManager.hasSystemFeature(PackageManager.FEATURE_WEBVIEW)
     }
 
+    // KMK -->
+    @Volatile
+    private var cachedSpoofedPackageName: String? = null
+    // KMK <--
+
     fun spoofedPackageName(context: Context): String {
+        // KMK -->
+        cachedSpoofedPackageName?.let { return it }
+        // KMK <--
         return runCatching { context.packageManager.getPackageInfo(CHROME_PACKAGE, 0) }
             .recoverCatching { context.packageManager.getPackageInfo(SYSTEM_SETTINGS_PACKAGE, 0) }
             .recoverCatching { context.packageManager.getPackageInfo(YOUTUBE_FOR_TV_PACKAGE, 0) }
@@ -72,6 +80,9 @@ object WebViewUtil {
                         .random().packageName
                 },
             )
+            // KMK -->
+            .also { cachedSpoofedPackageName = it }
+        // KMK <--
     }
 }
 

@@ -8,15 +8,6 @@ Severity: **race** = only under a thread-timing window, **minor** = small user i
 
 ---
 
-## `DownloadCache.addChapter` doesn't link source ids that share a download folder
-
-- **Severity:** minor (needs a manga with the same title under two sources with the same folder name)
-- **Where:** `addChapter` in `app/src/main/java/eu/kanade/tachiyomi/data/download/DownloadCache.kt`.
-- **What happens:** a stored stub source and an installed source can share a download folder name. `renewCache` (mihon `deeb9b2584`, picked as `df0bb4e5c3`) and the disk-cache load (`e7879d8219`) map every id that shares a folder to one `SourceDirectory`. When neither id has a folder at renew time, `addChapter` creates a `SourceDirectory` for `manga.source` alone. The other id stays unmapped until the next renew, and `getTotalDownloadCount` (`distinctBy { it.dir?.uri }`) counts only one copy if the two ever end up as separate objects for the same folder.
-- **How to hit it:** have a stub and an installed source with the same name, neither with downloads yet. Download a chapter under the installed one, then look at a same-titled manga of the stub before the cache renews.
-- **Fix:** in `addChapter`, before creating a `SourceDirectory`, reuse an existing one whose `dir.uri` matches the folder `provider.findSourceDir(source)` returned, or register the new one for every source id with the same folder name.
-- **Upstream:** not fixed; mihon/main and SY master have the same `addChapter`.
-
 ## Komikku's WebView renderer-crash handlers log with `logcat`, not `xLogE`
 
 - **Severity:** convention
@@ -24,22 +15,6 @@ Severity: **race** = only under a thread-timing window, **minor** = small user i
 - **What happens:** nothing user-visible; `AGENTS.md` says "Logging – Komikku code: `xLogE()` / `xLog()` from `exh.log`. Mihon code: `logcat { }`".
 - **Fix:** use `xLogE(...)` in both handlers. `DiscordLoginScreen` uses `logcat` elsewhere too (it came from Anikku), so switch those at the same time or leave the file consistent and note why.
 - **Upstream:** not applicable (Komikku's own code). SY's `EhLoginWebViewScreen` has no renderer-crash handler.
-
-## The WebView screen never destroys the WebViews of popup windows
-
-- **Severity:** leak (pre-existing, from mihon)
-- **Where:** the `WebView` `onDispose` and the `windowStack` in `app/src/main/java/eu/kanade/presentation/webview/WebViewScreenContent.kt`.
-- **What happens:** every window a page opens with `window.open` (`onCreateWindow`) gets its own `WebView`, kept in `WebViewWindow.webView` so it can be shown again after going back. Only the WebView currently composed gets `onDispose`, and it is destroyed only when its window is no longer in `windowStack`. When the screen closes with popups open, the window is still on the stack, so no WebView is destroyed. They keep their page, clients and renderer resources until they are garbage collected. Because they stay alive with the shared `webClient`, all of them also get `onRenderProcessGone` when the renderer dies, so that handler must act only once per screen.
-- **Fix:** when the composable leaves composition (a `DisposableEffect` over the screen), destroy every window's `webView`.
-- **Upstream:** not fixed; mihon/main's dispose logic is unchanged, including after its Navigation 3 rewrite (`c0d3aeaeb5`).
-
-## `CloudflareInterceptor.hostLocks` is never pruned
-
-- **Severity:** leak (small)
-- **Where:** the per-host lock map in `core/common/src/main/kotlin/eu/kanade/tachiyomi/network/interceptor/CloudflareInterceptor.kt` (mihon `5a5ff22c37`, picked as `cd262d11d9`).
-- **What happens:** `intercept` creates an entry for every host the shared client contacts, before knowing whether a challenge happens, and nothing removes it. Every CDN and image host the app ever reaches keeps a lock object for the life of the process.
-- **Fix:** only keep state for hosts that returned a challenge (take the lock only when an entry exists, create it on the first challenge), or use a bounded or weak-valued map.
-- **Upstream:** not fixed in mihon/main.
 
 ## The cherry-pick log's copy check treats app names in code as the same name
 
@@ -87,26 +62,6 @@ Severity: **race** = only under a thread-timing window, **minor** = small user i
 - **Fix:** run the lookup in the composition (`rememberCoroutineScope`) or keep its result in saved state (as `CheckForUpdates` does with `pendingUpdate`), and push `WhatsNewScreen` from the current navigator.
 - **Upstream:** not applicable (the What's new flow is Komikku's own).
 
-## A replaced or cancelled app update download keeps writing to `update.apk`
-
-- **Severity:** race (needs a download replaced while it runs, then a network error in the old one)
-- **Where:** `downloadFileWithResume` in `core/common/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt` (Komikku's `5a893927a3`), called from `downloadApk` in `app/src/main/java/eu/kanade/tachiyomi/data/updater/AppUpdateDownloadJob.kt`.
-- **What happens:** the function is blocking code: it never checks whether its worker was cancelled, never cancels the OkHttp call, and `exponentialBackoff` sleeps the thread. When WorkManager cancels the worker (`AppUpdateDownloadJob.stop`, `cancelScheduled`, or `start` replacing it with `ExistingWorkPolicy.REPLACE`), the old download keeps running until its stream ends or it runs out of retries. Each retry reopens `outputFile` by path and resumes from its length. If the new worker downloads another URL, it has deleted `update.apk` and started the new APK there, so the old worker appends bytes of the old release at the new file's length and the install fails as an invalid package. A replacement of the same URL writes the same bytes at the same offsets, which is harmless.
-- **How to hit it:** while an auto-download of a stable release runs, tap Download in What's coming (a preview APK). Lose the network briefly so the old download fails and retries before the new one finishes.
-- **Fix:** make the loop cancellable: pass the worker's `isStopped` (or make the function `suspend` and use `ensureActive`), check it between reads and before each retry, and cancel the call when it is set. Or download each URL to its own temporary file and rename it to `update.apk` when complete.
-- **Not fixed in komikku-app/komikku's feat/app-update:** the trigger is rare and the fix changes the shared network helper in `core/common`, which is beyond that branch's update-check changes.
-- **Upstream:** not applicable (Komikku's own resume download; mihon and SY download the update without it).
-
-## A resumed app update download is corrupted when the server ignores `Range`
-
-- **Severity:** minor (GitHub's release downloads honor `Range`; needs a server or proxy that doesn't)
-- **Where:** `downloadFileWithResume` and `saveResponseToFile` in `core/common/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt`.
-- **What happens:** a resumed request sends `Range: bytes=<length>-`, and any successful response is written from that offset. A server that ignores the header answers 200 with the whole file, which is then written after the bytes already there: the APK grows by the part already downloaded and fails to install. `downloadApk` keeps a partial `update.apk` of the same URL on purpose so that it resumes, so every interrupted download goes through this path.
-- **How to hit it:** interrupt an app update download, then resume it through a proxy or mirror that strips `Range` or answers 200.
-- **Fix:** write from the offset only for a 206. For a 200 with `downloadedBytes > 0`, truncate the file (`setLength(0)`) and write from 0.
-- **Not fixed in komikku-app/komikku's feat/app-update:** unlikely with GitHub, and the small fix belongs with the cancellation fix above in the shared helper.
-- **Upstream:** not applicable (Komikku's own resume download).
-
 ## Kavita and Suwayomi source IDs are computed in two places
 
 - **Severity:** minor (no user impact today; the copies can drift apart)
@@ -115,33 +70,3 @@ Severity: **race** = only under a thread-timing window, **minor** = small user i
 - **Fix:** have `Kavita.loadOAuth` loop over `KAVITA_IDS.withIndex()` (the set keeps the order of instances 1 to 3, which `oauth.authentications` is indexed by) and `SuwayomiApi` use `SUWAYOMI_IDS.single()`, deleting their MD5 code.
 - **Not fixed in komikku-app/komikku's chore/source-id-matching:** that branch only replaces class-name matching with ID matching, and both files are mihon code; changing how they find their source is a separate change to upstream code.
 - **Upstream:** not applicable (mihon matches these trackers by class name and computes the IDs only in the tracker code).
-
-## Delegated source IDs are kept after their extension is uninstalled
-
-- **Severity:** minor (until the app restarts)
-- **Where:** `toInternalSource` and `currentDelegatedSources` in `app/src/main/java/eu/kanade/tachiyomi/source/AndroidSourceManager.kt`, and `handleSourceLibrary` in `app/src/main/java/exh/source/SourceHelper.kt`.
-- **What happens:** `toInternalSource` adds an entry to `currentDelegatedSources` for every delegated extension source, and nothing removes one. When a delegated extension (MangaDex, NHentai, Pururin, 8Muses, LANraragi) is uninstalled, its IDs stay in `mangaDexSourceIds`, `nHentaiSourceIds`, `lanraragiSourceIds` and `metadataDelegatedSourceIds` until the process restarts, so its manga are still treated as delegated (for example by the MangaDex follows sync in `LibraryUpdateJob`, or `isMetadataSource`).
-- **How to hit it:** uninstall the MangaDex extension while the app runs, then run a library update with MangaDex follows sync on.
-- **Fix:** rebuild `currentDelegatedSources` from the delegated sources of each extension-list emission (replace its contents in one step, so `handleSourceLibrary` runs once), instead of only adding to it.
-- **Not fixed in komikku-app/komikku's chore/source-id-matching:** the problem predates that branch (class-name matching had it too), and the fix changes how the map is filled, beyond replacing class names with IDs.
-- **Upstream:** not fixed; SY master fills the map the same way.
-
-## Switching the global search filter refetches results that were waiting for the next batch
-
-- **Severity:** minor (a few extra network requests)
-- **Where:** `search` and `collectResults` in `app/src/main/java/eu/kanade/tachiyomi/ui/browse/source/globalsearch/SearchScreenModel.kt`.
-- **What happens:** sources send their results through a channel to one collector, which adds them to the state at most every 200 ms. Switching between Pinned and All with the same query cancels the running search, and the results still queued in its channel are dropped, so `search` sees those sources as loading and fetches them again.
-- **How to hit it:** search with the Pinned filter and tap All while results are still arriving.
-- **Why the results are batched:** each source used to add its result and re-sort the whole result map inside `mutableState.update`. With hundreds of sources finishing together, `update` reran the sort for every concurrent write: up to 62 threads in `sortComparator`, the app at 700–880% CPU, and an ANR while the main thread recomposed the list once per source. One collector that sorts once per batch removes the retries and caps recomposition at five times a second. The refetch is the price: up to 200 ms of finished results can be lost on a filter switch, against a CPU storm on every search with many sources.
-- **Fix:** keep the running search's channel in a field and, when `search` reuses the previous results for the same query, drain that channel into them before it builds the new item map.
-- **Upstream:** mihon/main doesn't refetch here because it adds each result as soon as it arrives, so nothing is queued when the search is cancelled. But it pays for that by re-sorting the whole result map inside `update` in `SearchViewModel` for every result, which is exactly what causes the CPU storm and ANR described above.
-
-## An extension's own `CancellationException` silently stops migration, merging, merged updates, MangaDex tracking and downloads
-
-- **Severity:** minor (needs an extension that throws a `CancellationException` itself, such as its own `withTimeout` firing)
-- **Where:** the catches that rethrow every `CancellationException` around extension calls: `migrateMangas` in `app/src/main/java/mihon/feature/migration/list/MigrationListScreenModel.kt`, `mergeWithAnother` in `app/src/main/java/eu/kanade/tachiyomi/ui/manga/MangaScreen.kt`, `fetchChaptersAndSync` in `app/src/main/java/eu/kanade/tachiyomi/source/online/all/MergedSource.kt`, the MangaDex initial-track catch in `updateChapterList` in `app/src/main/java/eu/kanade/tachiyomi/data/library/LibraryUpdateJob.kt`, and the catches in `launchDownloadJob` and `getOrDownloadImage` in `app/src/main/java/eu/kanade/tachiyomi/data/download/Downloader.kt`.
-- **What happens:** `if (e is CancellationException) throw e` can't tell the coroutine's own cancellation from a `CancellationException` the extension throws, so the extension's one ends the coroutine it runs in as if the user had cancelled it, without an error: the migration stops and closes its dialog, the merge does nothing, a merged title's chapter update ends, the library update stops adding the initial MangaDex track to the rest of that source's titles, and a download's job ends while the chapter stays marked as downloading, so the downloader waits on it and starts no other chapter of that source until the queue changes.
-- **How to hit it:** use an extension whose `getChapterList` or `getPageList` wraps its request in `withTimeout`, and let it time out during a migration, a merged title's update or a download.
-- **Fix:** replace the rethrow with `ensureActive()` (or `currentCoroutineContext().ensureActive()` in a plain `suspend fun`), so only the coroutine's own cancellation is rethrown and the extension's one is handled as a failure, as global search, the deep link screen and MangaDex Random do since komikku-app/komikku#2068.
-- **Not fixed in komikku-app/komikku#2068:** that PR fixes crashes; these stop an operation without crashing, mostly in upstream code, and each needs its own check of what a failure there should do.
-- **Upstream:** not fixed; `Downloader` rethrows the same way in mihon/main and SY master, and so do `MergedSource` and the merge in `MangaScreen` in SY master.

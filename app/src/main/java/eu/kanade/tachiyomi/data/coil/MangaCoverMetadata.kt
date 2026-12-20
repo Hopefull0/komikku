@@ -5,12 +5,15 @@ import androidx.palette.graphics.Palette
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.coil.MangaCoverMetadata.setRatioAndColors
 import eu.kanade.tachiyomi.ui.manga.MangaScreenModel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import okio.BufferedSource
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.model.MangaCover
 import uy.kohesive.injekt.injectLazy
 import java.io.File
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Object that holds info about a covers size ratio + dominant colors
@@ -20,34 +23,47 @@ object MangaCoverMetadata {
     private val preferences by injectLazy<LibraryPreferences>()
     private val coverCache by injectLazy<CoverCache>()
 
+    // KMK -->
+    // Shared bounded scope for cover palette extraction and persistence instead of one scope per fetcher
+    internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(2))
+
+    @Volatile
+    private var isLoaded = false
+
+    @Volatile
+    private var isDirty = false
+    // KMK <--
+
     fun load() {
         val ratios = preferences.coverRatios.get()
-        MangaCover.coverRatioMap = ConcurrentHashMap(
-            ratios.mapNotNull {
-                val splits = it.split("|")
-                val id = splits.firstOrNull()?.toLongOrNull()
-                val ratio = splits.lastOrNull()?.toFloatOrNull()
-                if (id != null && ratio != null) {
-                    id to ratio
-                } else {
-                    null
-                }
-            }.toMap(),
-        )
+        // KMK -->
+        for (entry in ratios) {
+            val sep = entry.indexOf('|')
+            if (sep <= 0 || sep >= entry.lastIndex) continue
+            val id = entry.substring(0, sep).toLongOrNull() ?: continue
+            val ratio = entry.substring(sep + 1).toFloatOrNull() ?: continue
+            MangaCover.coverRatioMap.putIfAbsent(id, ratio)
+        }
         val colors = preferences.coverColors.get()
-        MangaCover.dominantCoverColorMap = ConcurrentHashMap(
-            colors.mapNotNull {
-                val splits = it.split("|")
-                val id = splits.firstOrNull()?.toLongOrNull()
-                val color = splits.getOrNull(1)?.toIntOrNull()
-                val textColor = splits.getOrNull(2)?.toIntOrNull()
-                if (id != null && color != null) {
-                    id to (color to (textColor ?: 0))
-                } else {
-                    null
-                }
-            }.toMap(),
-        )
+        for (entry in colors) {
+            val firstSep = entry.indexOf('|')
+            if (firstSep <= 0 || firstSep >= entry.lastIndex) continue
+            val id = entry.substring(0, firstSep).toLongOrNull() ?: continue
+            val secondSep = entry.indexOf('|', firstSep + 1)
+            val color = if (secondSep == -1) {
+                entry.substring(firstSep + 1).toIntOrNull()
+            } else {
+                entry.substring(firstSep + 1, secondSep).toIntOrNull()
+            } ?: continue
+            val textColor = if (secondSep != -1 && secondSep < entry.lastIndex) {
+                entry.substring(secondSep + 1).toIntOrNull() ?: 0
+            } else {
+                0
+            }
+            MangaCover.dominantCoverColorMap.putIfAbsent(id, color to textColor)
+        }
+        isLoaded = true
+        // KMK <--
     }
 
     /**
@@ -113,6 +129,9 @@ object MangaCoverMetadata {
                 if (mangaCover.isMangaFavorite) {
                     palette.dominantSwatch?.let { swatch ->
                         mangaCover.dominantCoverColors = swatch.rgb to swatch.titleTextColor
+                        // KMK -->
+                        isDirty = true
+                        // KMK <--
                     }
                 }
                 val vibrantCoverColor = palette.getBestColor() ?: return@generate
@@ -121,6 +140,9 @@ object MangaCoverMetadata {
         }
         if (mangaCover.isMangaFavorite && options.outWidth != -1 && options.outHeight != -1) {
             mangaCover.ratio = options.outWidth / options.outHeight.toFloat()
+            // KMK -->
+            isDirty = true
+            // KMK <--
         }
     }
 
@@ -146,15 +168,28 @@ object MangaCoverMetadata {
     }
 
     fun MangaCover.remove() {
-        MangaCover.coverRatioMap.remove(mangaId)
-        MangaCover.dominantCoverColorMap.remove(mangaId)
+        // KMK -->
+        val removedRatio = MangaCover.coverRatioMap.remove(mangaId) != null
+        val removedColor = MangaCover.dominantCoverColorMap.remove(mangaId) != null
+        if (removedRatio || removedColor) {
+            isDirty = true
+        }
+        // KMK <--
     }
 
     fun savePrefs() {
-        val mapCopy = MangaCover.coverRatioMap.toMap()
-        preferences.coverRatios.set(mapCopy.map { "${it.key}|${it.value}" }.toSet())
-        val mapColorCopy = MangaCover.dominantCoverColorMap.toMap()
-        preferences.coverColors.set(mapColorCopy.map { "${it.key}|${it.value.first}|${it.value.second}" }.toSet())
+        // KMK -->
+        if (!isLoaded || !isDirty) return
+        isDirty = false
+        scope.launch {
+            val mapCopy = MangaCover.coverRatioMap.toMap()
+            preferences.coverRatios.set(mapCopy.mapTo(HashSet(mapCopy.size)) { "${it.key}|${it.value}" })
+            val mapColorCopy = MangaCover.dominantCoverColorMap.toMap()
+            preferences.coverColors.set(
+                mapColorCopy.mapTo(HashSet(mapColorCopy.size)) { "${it.key}|${it.value.first}|${it.value.second}" },
+            )
+        }
+        // KMK <--
     }
 
     private const val SUB_SAMPLE = 4

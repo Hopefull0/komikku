@@ -181,20 +181,25 @@ class DiscordRPCService : Service() {
 
         fun start(context: Context, connectionsManager: ConnectionsManager = Injekt.get()) {
             handler.removeCallbacksAndMessages(null)
+            // KMK -->
+            if (!connectionsPreferences.enableDiscordRPC.get()) return
+            // KMK <--
             val token = connectionsPreferences.connectionsToken(connectionsManager.discord).get()
-            if (connectionsPreferences.enableDiscordRPC.get()) {
-                if (token.isBlank()) {
-                    Timber.tag(TAG).w("Discord RPC not started due to missing token")
-                    connectionsPreferences.enableDiscordRPC.set(false)
-                } else if (rpc == null) {
-                    since = System.currentTimeMillis()
-                    context.startForegroundService(Intent(context, DiscordRPCService::class.java))
-                }
+            if (token.isBlank()) {
+                Timber.tag(TAG).w("Discord RPC not started due to missing token")
+                connectionsPreferences.enableDiscordRPC.set(false)
+            } else if (rpc == null) {
+                since = System.currentTimeMillis()
+                context.startForegroundService(Intent(context, DiscordRPCService::class.java))
             }
         }
 
         fun stop(context: Context, delay: Long = 30000L) {
             handler.removeCallbacksAndMessages(null)
+            // KMK -->
+            // Don't start the Service just to stop it when Discord RPC isn't active or enabled
+            if (rpc == null && !connectionsPreferences.enableDiscordRPC.get()) return
+            // KMK <--
             if (delay > 0) {
                 handler.postDelayed({
                     val stopIntent = Intent(context, DiscordRPCService::class.java).apply {
@@ -477,12 +482,24 @@ class DiscordRPCService : Service() {
             )
         }
 
+        // KMK -->
+        private val thumbnailCache = android.util.LruCache<String, String>(64)
+
+        fun clearThumbnailCache() {
+            thumbnailCache.evictAll()
+        }
+        // KMK <--
+
         private suspend fun getDiscordThumbnail(
             rpcExternalAsset: RPCExternalAsset,
             thumbnailUrl: String?,
             incognito: Boolean,
         ): String? {
             if (incognito || thumbnailUrl == null) return null
+
+            // KMK -->
+            thumbnailCache.get(thumbnailUrl)?.let { return it }
+            // KMK <--
 
             return try {
                 rpcExternalAsset.getDiscordUri(thumbnailUrl)
@@ -494,6 +511,9 @@ class DiscordRPCService : Service() {
                             .getOrNull(1)
                             ?.let { id -> "$EXTERNAL_PREFIX$id" }
                     }
+                    // KMK -->
+                    ?.also { resolved -> thumbnailCache.put(thumbnailUrl, resolved) }
+                // KMK <--
             } catch (e: Exception) {
                 Timber.tag(TAG).e(e, "Error getting Discord URI: ${e.message}")
                 null

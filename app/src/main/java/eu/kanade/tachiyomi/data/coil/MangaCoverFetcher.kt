@@ -18,8 +18,6 @@ import eu.kanade.tachiyomi.data.coil.MangaCoverFetcher.Companion.USE_CUSTOM_COVE
 import eu.kanade.tachiyomi.network.await
 import eu.kanade.tachiyomi.source.online.HttpSource
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import logcat.LogPriority
 import okhttp3.CacheControl
@@ -38,11 +36,12 @@ import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaCover
 import tachiyomi.domain.manga.model.asMangaCover
 import tachiyomi.domain.source.service.SourceManager
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import uy.kohesive.injekt.injectLazy
 import java.io.File
 import java.io.IOException
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 
 /**
  * A [Fetcher] that fetches cover image for [Manga] object.
@@ -68,13 +67,16 @@ class MangaCoverFetcher(
     private val sourceLazy: Lazy<HttpSource?>,
     private val callFactoryLazy: Lazy<Call.Factory>,
     private val imageLoader: ImageLoader,
+    // KMK -->
+    private val uiPreferences: UiPreferences,
+    // KMK <--
 ) : Fetcher {
 
     // KMK -->
-    private val scope by lazy { CoroutineScope(Dispatchers.IO) }
-    private val uiPreferences = Injekt.get<UiPreferences>()
-    private val themeCoverBased = uiPreferences.themeCoverBased.get()
-    private val preloadLibraryColor = uiPreferences.preloadLibraryColor.get()
+    private val themeCoverBased: Boolean
+        get() = uiPreferences.themeCoverBased.get()
+    private val preloadLibraryColor: Boolean
+        get() = uiPreferences.preloadLibraryColor.get()
     // KMK <--
 
     private val diskCacheKey: String
@@ -166,7 +168,17 @@ class MangaCoverFetcher(
             }
 
             // Fetch from network
-            val response = executeNetworkRequest()
+            // KMK -->
+            val existingCoverLastModified = libraryCoverCacheFile
+                ?.takeIf { it.exists() && it.length() > 0L }
+                ?.lastModified()
+                ?.takeIf { it > 0L }
+            val response = executeNetworkRequest(existingCoverLastModified)
+            if (response.code == HTTP_NOT_MODIFIED && libraryCoverCacheFile?.exists() == true) {
+                response.close()
+                return fileLoader(libraryCoverCacheFile)
+            }
+            // KMK <--
             val responseBody = checkNotNull(response.body) { "Null response source" }
             try {
                 // Read from cover cache after library manga cover updated
@@ -210,9 +222,9 @@ class MangaCoverFetcher(
         }
     }
 
-    private suspend fun executeNetworkRequest(): Response {
+    private suspend fun executeNetworkRequest(/* KMK --> */ifModifiedSinceMillis: Long? = null/* KMK <-- */): Response {
         val client = sourceLazy.value?.client ?: callFactoryLazy.value
-        val response = client.newCall(newRequest()).await()
+        val response = client.newCall(newRequest(ifModifiedSinceMillis)).await()
         if (!response.isSuccessful && response.code != HTTP_NOT_MODIFIED) {
             response.close()
             throw IOException(response.message)
@@ -220,7 +232,7 @@ class MangaCoverFetcher(
         return response
     }
 
-    private fun newRequest(): Request {
+    private fun newRequest(/* KMK --> */ifModifiedSinceMillis: Long? = null/* KMK <-- */): Request {
         val request = Request.Builder().apply {
             url(url!!)
 
@@ -228,6 +240,16 @@ class MangaCoverFetcher(
             if (sourceHeaders != null) {
                 headers(sourceHeaders)
             }
+            // KMK -->
+            if (ifModifiedSinceMillis != null) {
+                header(
+                    "If-Modified-Since",
+                    DateTimeFormatter.RFC_1123_DATE_TIME.format(
+                        Instant.ofEpochMilli(ifModifiedSinceMillis).atOffset(ZoneOffset.UTC),
+                    ),
+                )
+            }
+            // KMK <--
         }
 
         when {
@@ -391,7 +413,7 @@ class MangaCoverFetcher(
         } else {
             null
         }
-        scope.launch {
+        MangaCoverMetadata.scope.launch {
             try {
                 bufferedSource.use {
                     MangaCoverMetadata.setRatioAndColors(
@@ -436,6 +458,10 @@ class MangaCoverFetcher(
         private val coverCache: CoverCache by injectLazy()
         private val sourceManager: SourceManager by injectLazy()
 
+        // KMK -->
+        private val uiPreferences: UiPreferences by injectLazy()
+        // KMK <--
+
         override fun create(data: Manga, options: Options, imageLoader: ImageLoader): Fetcher {
             return MangaCoverFetcher(
                 // KMK -->
@@ -450,6 +476,9 @@ class MangaCoverFetcher(
                 sourceLazy = lazy { sourceManager.get(data.source) as? HttpSource },
                 callFactoryLazy = callFactoryLazy,
                 imageLoader = imageLoader,
+                // KMK -->
+                uiPreferences = uiPreferences,
+                // KMK <--
             )
         }
     }
@@ -460,6 +489,10 @@ class MangaCoverFetcher(
 
         private val coverCache: CoverCache by injectLazy()
         private val sourceManager: SourceManager by injectLazy()
+
+        // KMK -->
+        private val uiPreferences: UiPreferences by injectLazy()
+        // KMK <--
 
         override fun create(data: MangaCover, options: Options, imageLoader: ImageLoader): Fetcher {
             return MangaCoverFetcher(
@@ -475,6 +508,9 @@ class MangaCoverFetcher(
                 sourceLazy = lazy { sourceManager.get(data.sourceId) as? HttpSource },
                 callFactoryLazy = callFactoryLazy,
                 imageLoader = imageLoader,
+                // KMK -->
+                uiPreferences = uiPreferences,
+                // KMK <--
             )
         }
     }

@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.BitmapFactory
 import android.os.Build
+import android.os.StatFs
 import android.webkit.WebView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.DefaultLifecycleObserver
@@ -78,6 +79,7 @@ import exh.log.xLogD
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.launch
 import logcat.AndroidLogcatLogger
 import logcat.LogPriority
 import logcat.LogcatLogger
@@ -107,6 +109,14 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
     private val privacyPreferences: PrivacyPreferences by injectLazy()
 
     private val disableIncognitoReceiver = DisableIncognitoReceiver()
+
+    // KMK -->
+    @Volatile
+    private var isChromiumSpoofEnabled = false
+
+    @Volatile
+    private var imageLoaderRef: ImageLoader? = null
+    // KMK <--
 
     @SuppressLint("LaunchActivityFromNotification")
     override fun onCreate() {
@@ -146,7 +156,9 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         Injekt.importModule(SYDomainModule())
         // SY <--
 
-        setupExhLogging() // EXH logging
+        val scope = ProcessLifecycleOwner.get().lifecycleScope
+
+        setupExhLogging(/* KMK --> */scope/* KMK <-- */) // EXH logging
         if (!LogcatLogger.isInstalled) {
             val minLogPriority = when {
                 // KMK -->
@@ -163,8 +175,6 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         setupNotificationChannels()
 
         ProcessLifecycleOwner.get().lifecycle.addObserver(this)
-
-        val scope = ProcessLifecycleOwner.get().lifecycleScope
 
         // Show notification to disable Incognito Mode when it's enabled
         basePreferences.incognitoMode.changes()
@@ -218,7 +228,9 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         setAppCompatDelegateThemeMode(Injekt.get<UiPreferences>().themeMode.get())
 
         // KMK -->
-        MangaCoverMetadata.load()
+        scope.launch(Dispatchers.IO) {
+            MangaCoverMetadata.load()
+        }
         // KMK <--
 
         // Updates widget update
@@ -232,6 +244,10 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         if (syncPreferences.isSyncEnabled() && syncTriggerOpt.syncOnAppStart) {
             SyncDataJob.startNow(this@App)
         }
+
+        // KMK -->
+        isChromiumSpoofEnabled = true
+        // KMK <--
 
         initializeMigrator()
     }
@@ -274,10 +290,18 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
                 // SY <--
             }
 
+            // KMK -->
+            val imageCacheDir = context.cacheDir.resolve("image_cache")
+            val availableBytes = runCatching { StatFs(context.cacheDir.path).availableBytes }.getOrDefault(0L)
+            val maxDiskCacheBytes = (availableBytes * 0.02).toLong()
+                .coerceIn(MIN_COIL_DISK_CACHE_BYTES, MAX_COIL_DISK_CACHE_BYTES)
+            // KMK <--
             diskCache(
                 DiskCache.Builder()
-                    .directory(context.cacheDir.resolve("image_cache"))
-                    .maxSizePercent(0.02)
+                    .directory(imageCacheDir)
+                    // KMK -->
+                    .maxSizeBytes(maxDiskCacheBytes)
+                    // KMK <--
                     .build(),
             )
 
@@ -298,7 +322,20 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
             decoderCoroutineContext(Dispatchers.IO.limitedParallelism(3))
         }
             .build()
+            // KMK -->
+            .also { imageLoaderRef = it }
+        // KMK <--
     }
+
+    // KMK -->
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_UI_HIDDEN) {
+            imageLoaderRef?.memoryCache?.clear()
+            DiscordRPCService.clearThumbnailCache()
+        }
+    }
+    // KMK <--
 
     override fun onStart(owner: LifecycleOwner) {
         SecureActivityDelegate.onApplicationStart()
@@ -323,19 +360,19 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
     }
 
     override fun getPackageName(): String {
+        // KMK -->
+        if (!isChromiumSpoofEnabled) {
+            return super.getPackageName()
+        }
+        // KMK <--
         try {
             // Override the value passed as X-Requested-With in WebView requests
             val stackTrace = Thread.currentThread().stackTrace
             // KMK -->
-            val chromiumClasses = setOf("org.chromium.base.buildinfo", "org.chromium.base.apkinfo")
-            val chromiumMethods = setOf("getall", "getpackagename", "<init>")
-            // KMK <--
-            val isChromiumCall = stackTrace.any { trace ->
-                trace.className.lowercase() in chromiumClasses &&
-                    trace.methodName.lowercase() in chromiumMethods
+            if (isChromiumBuildInfoCall(stackTrace)) {
+                return WebViewUtil.spoofedPackageName(applicationContext)
             }
-
-            if (isChromiumCall) return WebViewUtil.spoofedPackageName(applicationContext)
+            // KMK <--
         } catch (_: Exception) {
         }
 
@@ -351,7 +388,7 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
     }
 
     // EXH
-    private fun setupExhLogging() {
+    private fun setupExhLogging(/* KMK --> */scope: kotlinx.coroutines.CoroutineScope/* KMK <-- */) {
         EHLogLevel.init(
             this,
             // KMK -->
@@ -375,27 +412,24 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
 
         val printers = mutableListOf<Printer>(AndroidPrinter())
 
-        val logFolder = Injekt.get<StorageManager>().getLogsDirectory()
-
-        if (logFolder != null) {
-            val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.getDefault())
-
-            printers += EnhancedFilePrinter
-                .Builder(logFolder) {
-                    fileNameGenerator = object : DateFileNameGenerator() {
-                        override fun generateFileName(logLevel: Int, timestamp: Long): String {
-                            return super.generateFileName(
-                                logLevel,
-                                timestamp,
-                            ) + "-${BuildConfig.BUILD_TYPE}.txt"
-                        }
+        // KMK -->
+        val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.getDefault())
+        printers += EnhancedFilePrinter
+            .Builder({ Injekt.get<StorageManager>().getLogsDirectory() }) {
+                fileNameGenerator = object : DateFileNameGenerator() {
+                    override fun generateFileName(logLevel: Int, timestamp: Long): String {
+                        return super.generateFileName(
+                            logLevel,
+                            timestamp,
+                        ) + "-${BuildConfig.BUILD_TYPE}.txt"
                     }
-                    flattener { timeMillis, level, tag, message ->
-                        "${dateFormat.format(timeMillis)} ${LogLevel.getShortLevelName(level)}/$tag: $message"
-                    }
-                    backupStrategy = NeverBackupStrategy()
                 }
-        }
+                flattener { timeMillis, level, tag, message ->
+                    "${dateFormat.format(timeMillis)} ${LogLevel.getShortLevelName(level)}/$tag: $message"
+                }
+                backupStrategy = NeverBackupStrategy()
+            }
+        // KMK <--
 
         // Install Crashlytics in prod
         if (telemetryIncluded) {
@@ -407,8 +441,14 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
             *printers.toTypedArray(),
         )
 
-        xLogD("Application booting...")
-        xLogD(CrashLogUtil(applicationContext).getDebugInfo())
+        // KMK -->
+        if (EHLogLevel.isExtraLogging()) {
+            xLogD("Application booting...")
+            scope.launch(Dispatchers.IO) {
+                xLogD(CrashLogUtil(applicationContext).getDebugInfo())
+            }
+        }
+        // KMK <--
     }
 
     private inner class DisableIncognitoReceiver : BroadcastReceiver() {
@@ -437,6 +477,36 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
             }
         }
     }
+
+    // KMK -->
+    companion object {
+        private const val MIN_COIL_DISK_CACHE_BYTES = 10L * 1024 * 1024 // 10 MiB
+        private const val MAX_COIL_DISK_CACHE_BYTES = 256L * 1024 * 1024 // 256 MiB
+
+        private const val CHROMIUM_BUILD_INFO = "org.chromium.base.BuildInfo"
+        private const val CHROMIUM_APK_INFO = "org.chromium.base.ApkInfo"
+
+        private fun isChromiumBuildInfoCall(stackTrace: Array<StackTraceElement>): Boolean {
+            for (trace in stackTrace) {
+                val className = trace.className
+                if (
+                    className.equals(CHROMIUM_BUILD_INFO, ignoreCase = true) ||
+                    className.equals(CHROMIUM_APK_INFO, ignoreCase = true)
+                ) {
+                    val methodName = trace.methodName
+                    if (
+                        methodName.equals("getAll", ignoreCase = true) ||
+                        methodName.equals("getPackageName", ignoreCase = true) ||
+                        methodName == "<init>"
+                    ) {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+    }
+    // KMK <--
 }
 
 private const val ACTION_DISABLE_INCOGNITO_MODE = "tachi.action.DISABLE_INCOGNITO_MODE"

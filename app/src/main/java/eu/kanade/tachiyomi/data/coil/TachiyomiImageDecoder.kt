@@ -25,19 +25,29 @@ import java.io.BufferedInputStream
 /**
  * A [Decoder] that uses built-in [ImageDecoder] to decode images that is not supported by the system.
  */
-class TachiyomiImageDecoder(private val resources: ImageSource, private val options: Options) : Decoder {
+class TachiyomiImageDecoder(
+    private val resources: ImageSource,
+    private val options: Options,
+    // KMK -->
+    private val isEncryptedArchive: Boolean? = null,
+    // KMK <--
+) : Decoder {
     private val context = Injekt.get<Application>()
 
     override suspend fun decode(): DecodeResult {
         // SY -->
         var coverStream: BufferedInputStream? = null
-        if (resources.sourceOrNull()?.peek()?.use { CbzCrypto.detectCoverImageArchive(it.inputStream()) } == true) {
-            if (resources.source().peek().use { ImageUtil.findImageType(it.inputStream()) == null }) {
-                coverStream = UniFile.fromFile(resources.file().toFile())
-                    ?.archiveReader(context = context)
-                    ?.getCoverStream()
-            }
+        // KMK -->
+        val shouldCheckArchive = isEncryptedArchive ?: (
+            resources.sourceOrNull()?.peek()?.use { CbzCrypto.detectCoverImageArchive(it.inputStream()) } == true &&
+                resources.source().peek().use { ImageUtil.findImageType(it.inputStream()) == null }
+            )
+        if (shouldCheckArchive) {
+            coverStream = UniFile.fromFile(resources.file().toFile())
+                ?.archiveReader(context = context)
+                ?.getCoverStream()
         }
+        // KMK <--
         val decoder = resources.sourceOrNull()?.use {
             coverStream.use { coverStream ->
                 ImageDecoder.newInstance(coverStream ?: it.inputStream(), options.cropBorders, displayProfile)
@@ -86,26 +96,31 @@ class TachiyomiImageDecoder(private val resources: ImageSource, private val opti
     class Factory : Decoder.Factory {
 
         override fun create(result: SourceFetchResult, options: Options, imageLoader: ImageLoader): Decoder? {
-            return if (options.customDecoder || isApplicable(result.source.source())) {
-                TachiyomiImageDecoder(result.source, options)
-            } else {
-                null
+            // KMK -->
+            if (options.customDecoder) {
+                return TachiyomiImageDecoder(result.source, options)
             }
-        }
-
-        private fun isApplicable(source: BufferedSource): Boolean {
+            val source = result.source.source()
             val type = source.peek().inputStream().buffered().use { stream ->
                 ImageUtil.findImageType(stream)
             }
-            // SY -->
-            source.peek().inputStream().use { stream ->
-                if (CbzCrypto.detectCoverImageArchive(stream)) return true
-            }
-            // SY <--
             return when (type) {
-                ImageUtil.ImageType.AVIF, ImageUtil.ImageType.JXL, ImageUtil.ImageType.HEIF -> true
-                else -> false
+                ImageUtil.ImageType.AVIF, ImageUtil.ImageType.JXL, ImageUtil.ImageType.HEIF -> {
+                    TachiyomiImageDecoder(result.source, options, isEncryptedArchive = false)
+                }
+                null -> {
+                    val isArchive = source.peek().inputStream().use { stream ->
+                        CbzCrypto.detectCoverImageArchive(stream)
+                    }
+                    if (isArchive) {
+                        TachiyomiImageDecoder(result.source, options, isEncryptedArchive = true)
+                    } else {
+                        null
+                    }
+                }
+                else -> null
             }
+            // KMK <--
         }
 
         override fun equals(other: Any?) = other is Factory

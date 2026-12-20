@@ -231,7 +231,11 @@ class DownloadCache(
             if (sourceDir == null) {
                 val source = sourceManager.get(manga.source) ?: return
                 val sourceUniFile = provider.findSourceDir(source) ?: return
-                sourceDir = SourceDirectory(sourceUniFile)
+                // KMK -->
+                sourceDir = rootDownloadsDir.sourceDirs.values
+                    .firstOrNull { it.dir?.uri == sourceUniFile.uri }
+                    ?: SourceDirectory(sourceUniFile)
+                // KMK <--
                 rootDownloadsDir.sourceDirs += manga.source to sourceDir
             }
 

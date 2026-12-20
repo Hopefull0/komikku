@@ -26,11 +26,22 @@ import com.elvishew.xlog.flattener.Flattener2 as Flattener
  */
 @Suppress("unused")
 class EnhancedFilePrinter internal constructor(
-    private val folder: UniFile,
+    // KMK -->
+    private val folderProvider: () -> UniFile?,
+    // KMK <--
     private val fileNameGenerator: FileNameGenerator,
     private val backupStrategy: BackupStrategy,
     private val flattener: Flattener,
 ) : Printer {
+    // KMK -->
+    @Volatile
+    private var resolvedFolder: UniFile? = null
+
+    private fun getFolder(): UniFile? {
+        return resolvedFolder ?: folderProvider()?.also { resolvedFolder = it }
+    }
+    // KMK <--
+
     /**
      * Log writer.
      */
@@ -56,6 +67,9 @@ class EnhancedFilePrinter internal constructor(
      * Do the real job of writing log to file.
      */
     private fun doPrintln(timeMillis: Long, logLevel: Int, tag: String, msg: String) {
+        // KMK -->
+        val folder = getFolder() ?: return
+        // KMK <--
         val lastFileName = writer.lastFileName
         if (fileNameGenerator.isFileNameChangeable) {
             val newFileName = fileNameGenerator.generateFileName(logLevel, System.currentTimeMillis())
@@ -67,11 +81,17 @@ class EnhancedFilePrinter internal constructor(
                         }.isEmpty()
                     ),
             ) { "File name should not be empty." }
-            if (newFileName != lastFileName) {
+            // KMK -->
+            val needsRollover = writer.isOpened && writer.writtenBytes >= MAX_FILE_SIZE_BYTES
+            if (newFileName != lastFileName || needsRollover) {
                 if (writer.isOpened) {
                     writer.close()
                 }
-                cleanLogFilesIfNecessary()
+                if (needsRollover) {
+                    rotateOversizedLog(folder, newFileName)
+                }
+                cleanLogFilesIfNecessary(folder)
+                // KMK <--
                 val file = folder.createFile(newFileName)
                 if (file == null || writer.open(file).not()) {
                     return
@@ -89,21 +109,55 @@ class EnhancedFilePrinter internal constructor(
         return currentTimeMillis - lastModified > maxTimeMillis
     }
 
+    // KMK -->
+    private fun rotateOversizedLog(folder: UniFile, fileName: String) {
+        val backupName = "${fileName.removeSuffix(".txt")}.prev.txt"
+        folder.findFile(backupName)?.delete()
+        folder.findFile(fileName)?.renameTo(backupName)
+    }
+    // KMK <--
+
     /**
      * Clean log files if should clean follow strategy
      */
-    private fun cleanLogFilesIfNecessary() {
-        folder.listFiles().orEmpty()
-            .asSequence()
-            .filter { shouldClean(it) }
-            .forEach { it.delete() }
+    private fun cleanLogFilesIfNecessary(/* KMK --> */folder: UniFile/* KMK <-- */) {
+        val files = folder.listFiles().orEmpty()
+        // KMK -->
+        val remaining = mutableListOf<UniFile>()
+        for (file in files) {
+            if (shouldClean(file)) {
+                file.delete()
+            } else {
+                remaining += file
+            }
+        }
+        var totalBytes = remaining.sumOf { it.length().coerceAtLeast(0L) }
+        if (totalBytes > MAX_TOTAL_LOG_SIZE_BYTES) {
+            remaining.sortBy { it.lastModified() }
+            for (file in remaining) {
+                if (totalBytes <= MAX_TOTAL_LOG_SIZE_BYTES) break
+                val len = file.length().coerceAtLeast(0L)
+                if (file.delete()) {
+                    totalBytes -= len
+                }
+            }
+        }
+        // KMK <--
     }
 
     /**
      * Builder for [EnhancedFilePrinter].
      * @param folderPath the folder path of log file
      */
-    class Builder(private val folder: UniFile) {
+    class Builder(
+        // KMK -->
+        private val folderProvider: () -> UniFile?,
+        // KMK <--
+    ) {
+        // KMK -->
+        constructor(folder: UniFile) : this({ folder })
+        // KMK <--
+
         /**
          * The file name generator for log file.
          */
@@ -159,7 +213,7 @@ class EnhancedFilePrinter internal constructor(
          */
         fun build(): EnhancedFilePrinter {
             return EnhancedFilePrinter(
-                folder,
+                folderProvider,
                 fileNameGenerator ?: DefaultsFactory.createFileNameGenerator(),
                 backupStrategy ?: DefaultsFactory.createBackupStrategy(),
                 flattener ?: DefaultsFactory.createFlattener2(),
@@ -170,6 +224,12 @@ class EnhancedFilePrinter internal constructor(
             operator fun invoke(folder: UniFile, block: Builder.() -> Unit): EnhancedFilePrinter {
                 return Builder(folder).apply(block).build()
             }
+
+            // KMK -->
+            operator fun invoke(folderProvider: () -> UniFile?, block: Builder.() -> Unit): EnhancedFilePrinter {
+                return Builder(folderProvider).apply(block).build()
+            }
+            // KMK <--
         }
     }
 
@@ -253,6 +313,11 @@ class EnhancedFilePrinter internal constructor(
         var file: UniFile? = null
             private set
 
+        // KMK -->
+        var writtenBytes: Long = 0L
+            private set
+        // KMK <--
+
         private var bufferedWriter: BufferedWriter? = null
 
         /**
@@ -274,6 +339,9 @@ class EnhancedFilePrinter internal constructor(
                 bufferedWriter = file.openOutputStream().bufferedWriter()
                 lastFileName = file.name
                 this.file = file
+                // KMK -->
+                writtenBytes = 0L
+                // KMK <--
                 true
             } catch (e: Exception) {
                 e.printStackTrace()
@@ -297,6 +365,9 @@ class EnhancedFilePrinter internal constructor(
                     bufferedWriter = null
                     lastFileName = null
                     file = null
+                    // KMK -->
+                    writtenBytes = 0L
+                    // KMK <--
                 }
             }
             return true
@@ -314,6 +385,9 @@ class EnhancedFilePrinter internal constructor(
                 bufferedWriter.write(flattenedLog)
                 bufferedWriter.newLine()
                 bufferedWriter.flush()
+                // KMK -->
+                writtenBytes += flattenedLog.length + 1L
+                // KMK <--
             } catch (e: IOException) {
             }
         }
@@ -324,6 +398,11 @@ class EnhancedFilePrinter internal constructor(
          * Use worker, write logs asynchronously.
          */
         private const val USE_WORKER = true
+
+        // KMK -->
+        private const val MAX_FILE_SIZE_BYTES = 10L * 1024 * 1024 // 10 MiB
+        private const val MAX_TOTAL_LOG_SIZE_BYTES = 25L * 1024 * 1024 // 25 MiB
+        // KMK <--
     }
 
     init {

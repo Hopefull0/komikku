@@ -453,7 +453,9 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
                                                 insertTrack.await(mdList.refresh(track).toDomainTrack(false)!!)
                                             }
                                         } catch (e: Exception) {
-                                            if (e is CancellationException) throw e
+                                            // KMK -->
+                                            ensureActive()
+                                            // KMK <--
                                             xLogE("Error adding initial track for ${manga.title}", e)
                                         }
                                     }

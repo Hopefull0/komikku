@@ -33,6 +33,9 @@ dependencies {
     api(libs.okhttp.core)
     api(libs.okhttp.logging)
     api(libs.okhttp.brotli)
+    // KMK -->
+    api(libs.okhttp.zstd)
+    // KMK <--
     api(libs.okhttp.dnsOverHttps)
     api(libs.okio)
 

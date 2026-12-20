@@ -66,15 +66,22 @@ class CloudflareInterceptor(
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
-        val lock = hostLocks.computeIfAbsent(request.url.host) { ReentrantReadWriteLock() }
-
         // KMK -->
         val host = request.url.host
-        val (response, clearance, attempt) = lock.read {
+        // Only retain lock state for hosts that actually challenge us instead of every CDN/image host
+        val existingLock = hostLocks[host]
+        val (response, clearance, attempt) = if (existingLock != null) {
+            existingLock.read {
+                val response = chain.proceed(request)
+                if (!shouldIntercept(response)) return response
+                Triple(response, clearance(request.url), solveAttempts[host])
+            }
+        } else {
             val response = chain.proceed(request)
             if (!shouldIntercept(response)) return response
             Triple(response, clearance(request.url), solveAttempts[host])
         }
+        val lock = existingLock ?: hostLocks.computeIfAbsent(host) { ReentrantReadWriteLock() }
         // KMK <--
 
         // write releases the read hold of a request made from within another to the same host, like an extension

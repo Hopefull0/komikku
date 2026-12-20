@@ -112,7 +112,17 @@ fun WebViewScreenContent(
     // KMK <--
 
     DisposableEffect(Unit) {
-        onDispose { isActive = false }
+        onDispose {
+            isActive = false
+            // KMK -->
+            // Popup windows remain on windowStack when the screen closes, so destroy every
+            // window's WebView here instead of leaking their renderers until GC.
+            windowStack.items.forEach { window ->
+                window.webView?.destroy()
+                window.webView = null
+            }
+            // KMK <--
+        }
     }
 
     val headersHost = remember { url.toUri().host }
@@ -385,7 +395,11 @@ fun WebViewScreenContent(
                     if (window == null) {
                         // If we couldn't find any window on the stack that owns this WebView, it means that we can
                         // safely dispose of it because the window containing it has been closed.
-                        webView.destroy()
+                        // KMK -->
+                        if (isActive) {
+                            webView.destroy()
+                        }
+                        // KMK <--
                     } else {
                         // The composable is being disposed but the WebView object is not.
                         // When the WebView element is recomposed, we will want the WebView to resume from its state
