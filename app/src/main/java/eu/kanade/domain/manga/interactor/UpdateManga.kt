@@ -24,9 +24,19 @@ class UpdateManga(
         manga: Manga,
         dateTime: ZonedDateTime = ZonedDateTime.now(),
         window: Pair<Long, Long> = fetchInterval.getWindow(dateTime),
+        // KMK -->
+        updateLastUpdate: Boolean = false,
+        // KMK <--
     ): Boolean {
+        val update = fetchInterval.toMangaUpdate(manga, dateTime, window)
         return mangaRepository.update(
-            fetchInterval.toMangaUpdate(manga, dateTime, window),
+            // KMK -->
+            if (updateLastUpdate) {
+                update.copy(lastUpdate = dateTime.toInstant().toEpochMilli())
+            } else {
+                update
+            },
+            // KMK <--
         )
     }
 

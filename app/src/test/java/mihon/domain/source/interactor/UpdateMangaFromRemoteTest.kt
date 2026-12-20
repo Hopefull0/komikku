@@ -37,7 +37,7 @@ class UpdateMangaFromRemoteTest {
         coEvery { getChapterByMangaId(any(), any()) } returns emptyList()
     }
     private val syncChaptersWithSource = mockk<SyncChaptersWithSource> {
-        coEvery { await(any(), any(), any(), any(), any()) } returns emptyList()
+        coEvery { await(any(), any(), any(), any(), any(), any()) } returns emptyList()
     }
     private val coverCache = mockk<CoverCache>(relaxed = true)
 
@@ -68,6 +68,40 @@ class UpdateMangaFromRemoteTest {
         mangaUpdate.captured.thumbnailUrl shouldBe SOURCE_URL
         mangaUpdate.captured.coverLastModified shouldBe null
         verify(exactly = 0) { coverCache.deleteFromCache(any(), any()) }
+    }
+
+    @Test
+    fun `unchanged initialized manga skips redundant DB update and getMangaById`() = runBlocking<Unit> {
+        val initializedManga = spyk(
+            Manga.create().copy(
+                id = 2L,
+                source = 2L,
+                url = "/manga/2",
+                ogTitle = "Title",
+                ogThumbnailUrl = SOURCE_URL,
+                initialized = true,
+            ),
+        ).also { every { it.thumbnailUrl } returns SOURCE_URL }
+
+        val repo = mockk<MangaRepository>()
+        val source = mockk<Source> {
+            coEvery { getMangaUpdate(any(), any(), false, true) } answers { SMangaUpdate(firstArg(), secondArg()) }
+        }
+        val interactor = UpdateMangaFromRemote(
+            sourceManager = mockk(),
+            chapterRepository = chapterRepository,
+            mangaRepository = repo,
+            syncChaptersWithSource = syncChaptersWithSource,
+            coverCache = coverCache,
+            libraryPreferences = mockk(relaxed = true),
+            downloadManager = mockk<DownloadManager>(relaxed = true),
+        )
+
+        val result = interactor(source, initializedManga, fetchDetails = false, fetchChapters = true)
+
+        result.isSuccess shouldBe true
+        result.getOrThrow().manga shouldBe initializedManga
+        // Neither update() nor getMangaById() was stubbed on `repo`, proving zero redundant DB calls occurred
     }
 
     @Test

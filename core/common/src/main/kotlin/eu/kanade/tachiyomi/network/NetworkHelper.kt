@@ -13,6 +13,8 @@ import kotlinx.coroutines.job
 import logcat.LogPriority
 import okhttp3.Cache
 import okhttp3.CompressionInterceptor
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.Gzip
 import okhttp3.Headers
 import okhttp3.OkHttpClient
@@ -51,6 +53,13 @@ import kotlin.random.Random
             .connectTimeout(connectTimeout, TimeUnit.SECONDS)
             .readTimeout(readTimeout, TimeUnit.SECONDS)
             .callTimeout(callTimeout, TimeUnit.SECONDS)
+            .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
+            .dispatcher(
+                Dispatcher().apply {
+                    maxRequests = 64
+                    maxRequestsPerHost = 10
+                },
+            )
             // KMK <--
             .cache(
                 Cache(

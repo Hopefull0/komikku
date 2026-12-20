@@ -31,6 +31,7 @@ import eu.kanade.tachiyomi.data.sync.SyncDataJob
 import eu.kanade.tachiyomi.data.track.TrackStatus
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.source.Source
+import eu.kanade.tachiyomi.source.UnmeteredSource
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.model.UpdateStrategy
 import eu.kanade.tachiyomi.util.system.connectivityManager
@@ -50,6 +51,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -99,6 +101,7 @@ import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.domain.track.interactor.InsertTrack
 import tachiyomi.i18n.MR
+import tachiyomi.source.local.isLocal
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.time.Instant
@@ -495,6 +498,65 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
 
         val fetchWindow = fetchInterval.getWindow(ZonedDateTime.now())
 
+        // KMK -->
+        suspend fun updateSingleManga(source: Source, manga: Manga) {
+            currentCoroutineContext().ensureActive()
+
+            // Don't continue to update if manga is not in library
+            if (!isStillFavorite(manga.id)) {
+                return
+            }
+
+            withUpdateNotification(
+                currentlyUpdatingManga,
+                progressCount,
+                manga,
+            ) {
+                try {
+                    val newChapters = updateManga(
+                        manga,
+                        fetchWindow,
+                        source = source,
+                        fetchDetails = fetchDetails,
+                    )
+                        .sortedByDescending { it.sourceOrder }
+
+                    if (newChapters.isNotEmpty()) {
+                        val chaptersToDownload = filterChaptersForDownload.await(manga, newChapters)
+
+                        if (chaptersToDownload.isNotEmpty()) {
+                            downloadChapters(manga, chaptersToDownload)
+                            hasDownloads.store(true)
+                        }
+
+                        libraryPreferences.newUpdatesCount.getAndSet { it + newChapters.size }
+
+                        // Convert to the manga that contains new chapters
+                        newUpdates.add(manga to newChapters.toTypedArray())
+                    }
+                    if (existingErrorMangaIds.remove(manga.id)) {
+                        clearErrorFromDB(mangaId = manga.id)
+                    }
+                } catch (e: Throwable) {
+                    val errorMessage = when (e) {
+                        is NoChaptersException ->
+                            context.stringResource(MR.strings.no_chapters_error)
+                        // failedUpdates will already have the source,
+                        // don't need to copy it into the message
+                        is SourceNotInstalledException -> context.stringResource(
+                            MR.strings.loader_not_implemented_error,
+                        )
+
+                        else -> e.message
+                    }
+                    writeErrorToDB(manga to errorMessage)
+                    existingErrorMangaIds.add(manga.id)
+                    failedUpdates.add(manga to errorMessage)
+                }
+            }
+        }
+        // KMK <--
+
         coroutineScope {
             mangaToUpdate.groupBy { it.manga.source }
                 // SY -->
@@ -509,10 +571,24 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
                 .map { (sourceId, mangaInSource) ->
                     // KMK <--
                     async {
+                        // KMK -->
+                        val source = sourceManager.getOrStub(sourceId)
+                        if (source.isLocal()) {
+                            // Local manga only read disk: run in parallel without consuming a network source permit
+                            val localSemaphore = Semaphore(MAX_CONCURRENT_LOCAL)
+                            coroutineScope {
+                                mangaInSource.map { libraryManga ->
+                                    async {
+                                        localSemaphore.withPermit {
+                                            updateSingleManga(source, libraryManga.manga)
+                                        }
+                                    }
+                                }.awaitAll()
+                            }
+                            return@async
+                        }
+                        // KMK <--
                         semaphore.withPermit {
-                            // KMK -->
-                            val source = sourceManager.getOrStub(sourceId)
-                            // KMK <--
                             if (
                                 mdlistLogged &&
                                 mangaInSource.firstOrNull()
@@ -537,71 +613,24 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
                                     }
                                 }
                             }
-                            mangaInSource.forEach { libraryManga ->
-                                val manga = libraryManga.manga
-                                ensureActive()
-
-                                // Don't continue to update if manga is not in library
-                                // KMK -->
-                                if (!isStillFavorite(manga.id)) {
-                                    // KMK <--
-                                    return@forEach
-                                }
-
-                                withUpdateNotification(
-                                    currentlyUpdatingManga,
-                                    progressCount,
-                                    manga,
-                                ) {
-                                    try {
-                                        val newChapters = updateManga(
-                                            manga,
-                                            fetchWindow,
-                                            // KMK -->
-                                            source = source,
-                                            fetchDetails = fetchDetails,
-                                            // KMK <--
-                                        )
-                                            .sortedByDescending { it.sourceOrder }
-
-                                        if (newChapters.isNotEmpty()) {
-                                            val chaptersToDownload = filterChaptersForDownload.await(manga, newChapters)
-
-                                            if (chaptersToDownload.isNotEmpty()) {
-                                                downloadChapters(manga, chaptersToDownload)
-                                                hasDownloads.store(true)
+                            // KMK -->
+                            if (source is UnmeteredSource && !isMeteredDataSaver && mangaInSource.size > 1) {
+                                val unmeteredSemaphore = Semaphore(MAX_CONCURRENT_PER_UNMETERED_SOURCE)
+                                coroutineScope {
+                                    mangaInSource.map { libraryManga ->
+                                        async {
+                                            unmeteredSemaphore.withPermit {
+                                                updateSingleManga(source, libraryManga.manga)
                                             }
-
-                                            libraryPreferences.newUpdatesCount.getAndSet { it + newChapters.size }
-
-                                            // Convert to the manga that contains new chapters
-                                            newUpdates.add(manga to newChapters.toTypedArray())
                                         }
-                                        // KMK -->
-                                        if (existingErrorMangaIds.remove(manga.id)) {
-                                            clearErrorFromDB(mangaId = manga.id)
-                                        }
-                                        // KMK <--
-                                    } catch (e: Throwable) {
-                                        val errorMessage = when (e) {
-                                            is NoChaptersException ->
-                                                context.stringResource(MR.strings.no_chapters_error)
-                                            // failedUpdates will already have the source,
-                                            // don't need to copy it into the message
-                                            is SourceNotInstalledException -> context.stringResource(
-                                                MR.strings.loader_not_implemented_error,
-                                            )
-
-                                            else -> e.message
-                                        }
-                                        writeErrorToDB(manga to errorMessage)
-                                        // KMK -->
-                                        existingErrorMangaIds.add(manga.id)
-                                        // KMK <--
-                                        failedUpdates.add(manga to errorMessage)
-                                    }
+                                    }.awaitAll()
+                                }
+                            } else {
+                                mangaInSource.forEach { libraryManga ->
+                                    updateSingleManga(source, libraryManga.manga)
                                 }
                             }
+                            // KMK <--
                         }
                     }
                 }
@@ -856,22 +885,6 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
             LibraryUpdateError(id = -1L, mangaId = error.first.id, messageId = errorMessageId),
         )
     }
-
-    private suspend fun writeErrorsToDB(errors: List<Pair<Manga, String?>>) {
-        val libraryErrors = errors.groupBy({ it.second }, { it.first })
-        val errorMessages = insertLibraryUpdateErrorMessages.insertAll(
-            libraryUpdateErrorMessages = libraryErrors.keys.map { errorMessage ->
-                LibraryUpdateErrorMessage(-1L, errorMessage.orEmpty())
-            },
-        )
-        val errorList = mutableListOf<LibraryUpdateError>()
-        errorMessages.forEach {
-            libraryErrors[it.second]?.forEach { manga ->
-                errorList.add(LibraryUpdateError(id = -1L, mangaId = manga.id, messageId = it.first))
-            }
-        }
-        insertLibraryUpdateErrors.insertAll(errorList)
-    }
     // KMK <--
 
     /**
@@ -891,8 +904,6 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
         private const val TAG = "LibraryUpdate"
         internal const val WORK_NAME_AUTO = "LibraryUpdate-auto"
         internal const val WORK_NAME_MANUAL = "LibraryUpdate-manual"
-
-        private const val ERROR_LOG_HELP_URL = "https://komikku-app.github.io/docs/guides/troubleshooting/"
 
         /**
          * Key for category to update.
@@ -918,8 +929,10 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
          */
         private const val KEY_MANGA_IDS = "manga_ids"
 
-        private const val MAX_CONCURRENT_SOURCES = 8
+        private const val MAX_CONCURRENT_SOURCES = 12
         private const val MAX_CONCURRENT_SOURCES_METERED = 5
+        private const val MAX_CONCURRENT_LOCAL = 4
+        private const val MAX_CONCURRENT_PER_UNMETERED_SOURCE = 3
         private const val FAVORITE_IDS_REFRESH_INTERVAL_MS = 2_000L
 
         internal fun isManualGlobalUpdate(

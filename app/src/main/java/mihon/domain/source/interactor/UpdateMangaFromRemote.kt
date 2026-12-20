@@ -121,8 +121,8 @@ class UpdateMangaFromRemote(
             }
             // KMK -->
             val updateResult = withIOContext {
+                val mangaUpdated = awaitUpdateFromSource(manga, update.manga, manualFetch)
                 // KMK <--
-                awaitUpdateFromSource(manga, update.manga, manualFetch)
                 // SY -->
                 val newChapters = if (source is MergedSource) {
                     source.fetchChaptersAndSync(manga, downloadChapters = manualFetch)
@@ -141,10 +141,17 @@ class UpdateMangaFromRemote(
                         source = source,
                         manualFetch = manualFetch,
                         fetchWindow = fetchWindow,
+                        // KMK -->
+                        existingDbChapters = chapters,
+                        // KMK <--
                     )
                 }
-                val updatedManga = mangaRepository.getMangaById(manga.id)
                 // KMK -->
+                val updatedManga = if (mangaUpdated || newChapters.isNotEmpty() || manualFetch) {
+                    mangaRepository.getMangaById(manga.id)
+                } else {
+                    manga
+                }
                 RemoteMangaUpdate(manga = updatedManga, newChapters = newChapters)
             }
             Result.success(updateResult)
@@ -171,7 +178,9 @@ class UpdateMangaFromRemote(
         // if the manga isn't a favorite (or 'update titles' preference is enabled), set its title from source and update in db
         val title =
             if (remoteTitle.isNotEmpty() && (!localManga.favorite || libraryPreferences.updateMangaTitles.get())) {
-                remoteTitle
+                // KMK -->
+                remoteTitle.takeIf { it != localManga.ogTitle }
+                // KMK <--
             } else {
                 null
             }
@@ -196,6 +205,24 @@ class UpdateMangaFromRemote(
         }
 
         val thumbnailUrl = remoteManga.thumbnail_url?.takeIf { it.isNotEmpty() }
+        // KMK -->
+        val remoteGenres = remoteManga.getGenres()
+        val remoteStatus = remoteManga.status.toLong()
+        val hasChanges = !localManga.initialized ||
+            title != null ||
+            coverLastModified != null ||
+            remoteManga.author != localManga.ogAuthor ||
+            remoteManga.artist != localManga.ogArtist ||
+            remoteManga.description != localManga.ogDescription ||
+            remoteGenres != localManga.ogGenre ||
+            thumbnailUrl != localManga.ogThumbnailUrl ||
+            remoteStatus != localManga.ogStatus ||
+            remoteManga.update_strategy != localManga.updateStrategy ||
+            remoteManga.memo != localManga.memo
+        if (!hasChanges) {
+            return false
+        }
+        // KMK <--
 
         val success = mangaRepository.update(
             MangaUpdate(
@@ -205,9 +232,9 @@ class UpdateMangaFromRemote(
                 author = remoteManga.author,
                 artist = remoteManga.artist,
                 description = remoteManga.description,
-                genre = remoteManga.getGenres(),
+                genre = remoteGenres,
                 thumbnailUrl = thumbnailUrl,
-                status = remoteManga.status.toLong(),
+                status = remoteStatus,
                 updateStrategy = remoteManga.update_strategy,
                 initialized = true,
                 memo = remoteManga.memo,

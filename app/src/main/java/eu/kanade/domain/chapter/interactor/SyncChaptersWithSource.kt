@@ -1,7 +1,5 @@
 package eu.kanade.domain.chapter.interactor
 
-import eu.kanade.domain.chapter.model.copyFromSChapter
-import eu.kanade.domain.chapter.model.toSChapter
 import eu.kanade.domain.manga.interactor.GetExcludedScanlators
 import eu.kanade.domain.manga.interactor.UpdateManga
 import eu.kanade.domain.manga.model.toSManga
@@ -53,6 +51,9 @@ class SyncChaptersWithSource(
         source: Source,
         manualFetch: Boolean = false,
         fetchWindow: Pair<Long, Long> = Pair(0, 0),
+        // KMK -->
+        existingDbChapters: List<Chapter>? = null,
+        // KMK <--
     ): List<Chapter> {
         if (rawSourceChapters.isEmpty() && !source.isLocal()) {
             throw NoChaptersException()
@@ -61,49 +62,81 @@ class SyncChaptersWithSource(
         val now = ZonedDateTime.now()
         val nowMillis = now.toInstant().toEpochMilli()
 
-        val sourceChapters = rawSourceChapters
-            .distinctBy { it.url }
-            .mapIndexed { i, sChapter ->
-                Chapter.create()
-                    .copyFromSChapter(sChapter)
-                    .copy(name = with(ChapterSanitizer) { sChapter.name.sanitize(manga.title) })
-                    .copy(mangaId = manga.id, sourceOrder = i.toLong())
+        // KMK -->
+        val mangaTitle = manga.title
+        val sManga = if (source is HttpSource) manga.toSManga() else null
+        val seenUrls = HashSet<String>(rawSourceChapters.size)
+        val sourceChapters = ArrayList<Chapter>(rawSourceChapters.size)
+        for (sChapter in rawSourceChapters) {
+            if (!seenUrls.add(sChapter.url)) continue
+            val sanitizedName = with(ChapterSanitizer) { sChapter.name.sanitize(mangaTitle) }
+            val index = sourceChapters.size.toLong()
+            val prepared = if (sManga != null) {
+                val copy = SChapter.create().also {
+                    it.url = sChapter.url
+                    it.name = sanitizedName
+                    it.date_upload = sChapter.date_upload
+                    it.chapter_number = sChapter.chapter_number
+                    it.scanlator = sChapter.scanlator?.ifBlank { null }?.trim()
+                    it.memo = sChapter.memo
+                }
+                @Suppress("DEPRECATION")
+                (source as HttpSource).prepareNewChapter(copy, sManga)
+                copy
+            } else {
+                null
             }
+            val finalName = prepared?.name ?: sanitizedName
+            val finalChapterNumber = ChapterRecognition.parseChapterNumber(
+                mangaTitle,
+                finalName,
+                (prepared?.chapter_number ?: sChapter.chapter_number).toDouble(),
+            )
+            sourceChapters.add(
+                Chapter(
+                    id = -1,
+                    mangaId = manga.id,
+                    read = false,
+                    bookmark = false,
+                    lastPageRead = 0,
+                    dateFetch = 0,
+                    sourceOrder = index,
+                    url = prepared?.url ?: sChapter.url,
+                    name = finalName,
+                    dateUpload = prepared?.date_upload ?: sChapter.date_upload,
+                    chapterNumber = finalChapterNumber,
+                    scanlator = (prepared?.scanlator ?: sChapter.scanlator)?.ifBlank { null }?.trim(),
+                    lastModifiedAt = 0,
+                    version = 1,
+                    memo = prepared?.memo ?: sChapter.memo,
+                ),
+            )
+        }
 
-        val dbChapters = getChaptersByMangaId.await(manga.id)
+        val dbChapters = existingDbChapters ?: getChaptersByMangaId.await(manga.id)
+        val sourceChapterUrls = sourceChapters.mapTo(HashSet(sourceChapters.size)) { it.url }
+        val dbChaptersByUrl = HashMap<String, Chapter>(dbChapters.size).apply {
+            for (dbChapter in dbChapters) {
+                putIfAbsent(dbChapter.url, dbChapter)
+            }
+        }
+        // KMK <--
 
         val newChapters = mutableListOf<Chapter>()
         val updatedChapters = mutableListOf<Chapter>()
-        val removedChapters = dbChapters.filterNot { dbChapter ->
-            sourceChapters.any { sourceChapter ->
-                dbChapter.url == sourceChapter.url
-            }
-        }
+        // KMK -->
+        val removedChapters = dbChapters.filterNot { dbChapter -> dbChapter.url in sourceChapterUrls }
+        // KMK <--
 
         // Used to not set upload date of older chapters
         // to a higher value than newer chapters
         var maxSeenUploadDate = 0L
 
         for (sourceChapter in sourceChapters) {
-            var chapter = sourceChapter
-
-            // Update metadata from source if necessary.
-            if (source is HttpSource) {
-                val sChapter = chapter.toSChapter()
-                @Suppress("DEPRECATION")
-                source.prepareNewChapter(sChapter, manga.toSManga())
-                chapter = chapter.copyFromSChapter(sChapter)
-            }
-
-            // Recognize chapter number for the chapter.
-            val chapterNumber = ChapterRecognition.parseChapterNumber(
-                manga.title,
-                chapter.name,
-                chapter.chapterNumber,
-            )
-            chapter = chapter.copy(chapterNumber = chapterNumber)
-
-            val dbChapter = dbChapters.find { it.url == chapter.url }
+            // KMK -->
+            val chapter = sourceChapter
+            val dbChapter = dbChaptersByUrl[chapter.url]
+            // KMK <--
 
             if (dbChapter == null) {
                 val toAddChapter = if (chapter.dateUpload == 0L) {
@@ -243,11 +276,10 @@ class SyncChaptersWithSource(
             val chapterUpdates = updatedChapters.map { it.toChapterUpdate() }
             updateChapter.awaitAll(chapterUpdates)
         }
-        updateManga.awaitUpdateFetchInterval(manga, now, fetchWindow)
-
-        // Set this manga as updated since chapters were changed
-        // Note that last_update actually represents last time the chapter list changed at all
-        updateManga.awaitUpdateLastUpdate(manga.id)
+        // KMK -->
+        // Combine fetchInterval and lastUpdate into a single SQLite UPDATE transaction
+        updateManga.awaitUpdateFetchInterval(manga, now, fetchWindow, updateLastUpdate = true)
+        // KMK <--
 
         val excludedScanlators = getExcludedScanlators.await(manga.id).toHashSet()
 

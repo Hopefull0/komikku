@@ -340,8 +340,7 @@ class LibraryUpdateNotifier(
         val request = ImageRequest.Builder(context)
             .data(manga)
             // KMK -->
-            // .transformations(CircleCropTransformation())
-            // .size(NOTIF_ICON_SIZE)
+            .size(NOTIF_ICON_SIZE)
             // KMK <--
             .build()
         val drawable = context.imageLoader.execute(request).image?.asDrawable(context.resources)
