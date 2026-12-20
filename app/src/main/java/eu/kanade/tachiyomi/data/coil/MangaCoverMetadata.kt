@@ -35,8 +35,16 @@ object MangaCoverMetadata {
     // KMK <--
 
     fun load() {
-        val ratios = preferences.coverRatios.get()
         // KMK -->
+        load(
+            ratios = preferences.coverRatios.get(),
+            colors = preferences.coverColors.get(),
+        )
+        // KMK <--
+    }
+
+    // KMK -->
+    internal fun load(ratios: Set<String>, colors: Set<String>) {
         for (entry in ratios) {
             val sep = entry.indexOf('|')
             if (sep <= 0 || sep >= entry.lastIndex) continue
@@ -44,7 +52,6 @@ object MangaCoverMetadata {
             val ratio = entry.substring(sep + 1).toFloatOrNull() ?: continue
             MangaCover.coverRatioMap.putIfAbsent(id, ratio)
         }
-        val colors = preferences.coverColors.get()
         for (entry in colors) {
             val firstSep = entry.indexOf('|')
             if (firstSep <= 0 || firstSep >= entry.lastIndex) continue
@@ -63,8 +70,8 @@ object MangaCoverMetadata {
             MangaCover.dominantCoverColorMap.putIfAbsent(id, color to textColor)
         }
         isLoaded = true
-        // KMK <--
     }
+    // KMK <--
 
     /**
      * [setRatioAndColors] generate cover's color & ratio by reading cover's bitmap from [CoverCache].

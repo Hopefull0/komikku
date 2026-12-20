@@ -21,6 +21,7 @@ import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -36,6 +37,7 @@ import tachiyomi.core.common.preference.Preference
 import tachiyomi.domain.manga.interactor.NetworkToLocalManga
 import tachiyomi.domain.manga.model.Manga
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -252,6 +254,106 @@ class SearchScreenModelTest {
         // With the last pinned source disabled too, no enabled source is pinned
         TestSearchScreenModel(sources, sourcePreferences(pinnedIds, disabledIds + "${pinned.first().id}"))
             .hasPinnedSources() shouldBe false
+    }
+
+    @Test
+    fun `switching source filter on the same query drains queued results instead of refetching`() = runBlocking<Unit> {
+        val searchCalls = ConcurrentHashMap<Long, AtomicInteger>()
+        val pinnedGate = CompletableDeferred<Unit>()
+        val pinnedFinished = CompletableDeferred<Unit>()
+        val never = CompletableDeferred<Unit>()
+
+        val unpinnedFast = FakeSource(
+            id = 2_001L,
+            name = "Unpinned Fast",
+            lang = "en",
+            fails = false,
+            throwsError = false,
+            paths = listOf("/fast"),
+            pinned = false,
+        ) {
+            searchCalls.computeIfAbsent(2_001L) { AtomicInteger() }.incrementAndGet()
+        }
+        val pinnedQueued = FakeSource(
+            id = 2_002L,
+            name = "Pinned Queued",
+            lang = "en",
+            fails = false,
+            throwsError = false,
+            paths = listOf("/pinned"),
+            pinned = true,
+        ) {
+            val count = searchCalls.computeIfAbsent(2_002L) { AtomicInteger() }.incrementAndGet()
+            if (count == 1) {
+                pinnedGate.await()
+                pinnedFinished.complete(Unit)
+            }
+        }
+        val unpinnedSlow = FakeSource(
+            id = 2_003L,
+            name = "Unpinned Slow",
+            lang = "en",
+            fails = false,
+            throwsError = false,
+            paths = listOf("/slow"),
+            pinned = false,
+        ) {
+            searchCalls.computeIfAbsent(2_003L) { AtomicInteger() }.incrementAndGet()
+            never.await()
+        }
+
+        val sources = listOf(unpinnedFast, pinnedQueued, unpinnedSlow)
+        val pinnedFlow = MutableStateFlow(SourceFilter.All)
+        val pinnedPref = mockk<Preference<SourceFilter>> {
+            every { get() } answers { pinnedFlow.value }
+            every { set(any()) } answers { pinnedFlow.value = firstArg() }
+            every { changes() } returns pinnedFlow
+        }
+        val prefs = mockk<SourcePreferences> {
+            every { enabledLanguages } returns preference(setOf("all", "en"))
+            every { disabledSources } returns preference(emptySet())
+            every { pinnedSources } returns preference(setOf("${pinnedQueued.id}"))
+            every { globalSearchFilterState } returns preference(false)
+            every { globalSearchPinnedState } returns pinnedPref
+        }
+        val model = TestSearchScreenModel(sources, prefs)
+        val firstBatchHeld = CompletableDeferred<Unit>()
+        val releaseFirstBatch = CountDownLatch(1)
+        val holdOnce = AtomicBoolean(true)
+        model.beforeSort = { items ->
+            if (items[unpinnedFast] is SearchItemResult.Success && holdOnce.compareAndSet(true, false)) {
+                firstBatchHeld.complete(Unit)
+                releaseFirstBatch.await()
+            }
+        }
+
+        val items = try {
+            model.updateSearchQuery("drain")
+            model.search()
+            // Hold the collector during the first batch so it cannot read the next result yet
+            withTimeout(10.seconds) { firstBatchHeld.await() }
+            // Let the pinned source finish and send its result into the channel while the collector is held
+            pinnedGate.complete(Unit)
+            withTimeout(10.seconds) { pinnedFinished.await() }
+            // Give the coroutine a brief moment after returning from getSearchManga to push into the channel
+            delay(50)
+            // Switch source filter on the same query: must drain pinnedQueued's buffered result without refetching
+            model.setSourceFilter(SourceFilter.PinnedOnly)
+            releaseFirstBatch.countDown()
+            withTimeout(10.seconds) {
+                model.state.first {
+                    it.sourceFilter == SourceFilter.PinnedOnly && it.items[pinnedQueued] is SearchItemResult.Success
+                }.items
+            }
+        } finally {
+            releaseFirstBatch.countDown()
+            pinnedGate.complete(Unit)
+            never.complete(Unit)
+        }
+
+        items[pinnedQueued].shouldBeInstanceOf<SearchItemResult.Success>()
+            .result.map { it.url } shouldBe pinnedQueued.urlsFor("drain")
+        searchCalls[pinnedQueued.id]?.get() shouldBe 1
     }
 
     private fun Map<Source, SearchItemResult>.hasResultFor(query: String) = values.any { it.isFor(query) }
