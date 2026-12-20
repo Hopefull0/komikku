@@ -1,0 +1,80 @@
+name: Fork Preview APK
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - '**'
+      - '!**.md'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Build Fork Preview APK
+    runs-on: 'ubuntu-24.04'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          java-version-file: .github/.java-version
+          distribution: temurin
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+
+      - name: Build Preview APKs (no secrets required)
+        run: ./gradlew assemblePreview
+
+      - name: Prepare APK filenames
+        id: meta
+        run: |
+          set -e
+          short_sha=$(git rev-parse --short HEAD)
+          commit_count=$(git rev-list --count HEAD)
+          cp app/build/outputs/apk/preview/app-arm64-v8a-preview.apk "Komikku-fork-r${commit_count}-${short_sha}-arm64-v8a.apk"
+          cp app/build/outputs/apk/preview/app-universal-preview.apk "Komikku-fork-r${commit_count}-${short_sha}-universal.apk"
+          echo "SHORT_SHA=$short_sha" >> "$GITHUB_OUTPUT"
+          echo "COMMIT_COUNT=$commit_count" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Komikku-fork-r${{ steps.meta.outputs.COMMIT_COUNT }}-${{ steps.meta.outputs.SHORT_SHA }}
+          path: Komikku-fork-*.apk
+
+      - name: Publish rolling pre-release on GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          TAG="fork-preview"
+          ARM64="Komikku-fork-r${{ steps.meta.outputs.COMMIT_COUNT }}-${{ steps.meta.outputs.SHORT_SHA }}-arm64-v8a.apk"
+          UNIVERSAL="Komikku-fork-r${{ steps.meta.outputs.COMMIT_COUNT }}-${{ steps.meta.outputs.SHORT_SHA }}-universal.apk"
+          TITLE="Komikku Fork Preview (r${{ steps.meta.outputs.COMMIT_COUNT }} - ${{ steps.meta.outputs.SHORT_SHA }})"
+          NOTES=$(printf '%s\n\n- **Recommended for most phones:** `%s`\n- **Universal fallback (any CPU):** `%s`\n' \
+            'Automated preview build (`app.komikku.beta`, installs side-by-side with regular `app.komikku`).' \
+            "$ARM64" \
+            "$UNIVERSAL")
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release delete "$TAG" --yes --cleanup-tag
+          fi
+          gh release create "$TAG" "$ARM64" "$UNIVERSAL" \
+            --target "${{ github.sha }}" \
+            --prerelease \
+            --title "$TITLE" \
+            --notes "$NOTES"
