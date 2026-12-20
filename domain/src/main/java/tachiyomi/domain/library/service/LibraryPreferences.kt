@@ -79,6 +79,10 @@ class LibraryPreferences(
     // KMK -->
     val fetchMetadataOnAdd: Preference<Boolean> = preferenceStore.getBoolean("fetch_metadata_on_add", false)
     val fetchChaptersOnAdd: Preference<Boolean> = preferenceStore.getBoolean("fetch_chapters_on_add", false)
+    val libraryUpdatePerSourceConcurrency: Preference<Int> = preferenceStore.getInt(
+        "library_update_per_source_concurrency",
+        2,
+    )
     // KMK <--
 
     val showContinueReadingButton: Preference<Boolean> = preferenceStore.getBoolean(

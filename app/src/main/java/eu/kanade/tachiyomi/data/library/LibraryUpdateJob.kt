@@ -30,6 +30,7 @@ import eu.kanade.tachiyomi.data.notification.Notifications
 import eu.kanade.tachiyomi.data.sync.SyncDataJob
 import eu.kanade.tachiyomi.data.track.TrackStatus
 import eu.kanade.tachiyomi.data.track.TrackerManager
+import eu.kanade.tachiyomi.network.HttpException
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.UnmeteredSource
 import eu.kanade.tachiyomi.source.model.SManga
@@ -52,6 +53,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -155,6 +157,7 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
     private var mangaToUpdate: List<LibraryManga> = mutableListOf()
 
     // KMK -->
+    private var isManualUpdate: Boolean = false
     private var isManualGlobalUpdate: Boolean = false
     // KMK <--
 
@@ -275,6 +278,8 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
         // SY <--
 
         // KMK -->
+        isManualUpdate = isManualUpdate(tags)
+
         // Check if specific manga IDs are provided for targeted update
         val targetMangaIds = inputData.getLongArray(KEY_MANGA_IDS)?.toSet()
         if (targetMangaIds != null) {
@@ -284,9 +289,10 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
                 .filter {
                     it.manga.id in targetMangaIds &&
                         when {
-                            // Apply update restrictions even for targeted updates
+                            // Manual targeted updates check every selected manga without exception
+                            isManualUpdate -> true
+                            // Apply update restrictions for non-manual targeted updates
                             it.manga.updateStrategy == UpdateStrategy.ONLY_FETCH_ONCE && it.totalChapters > 0L -> false
-                            // Skip other restrictions for targeted updates to allow forced refresh
                             else -> true
                         }
                 }
@@ -372,7 +378,7 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
             // SY <--
             .filter {
                 // KMK -->
-                if (isManualGlobalUpdate) {
+                if (isManualUpdate) {
                     return@filter true
                 }
                 // KMK <--
@@ -499,14 +505,18 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
         val fetchWindow = fetchInterval.getWindow(ZonedDateTime.now())
 
         // KMK -->
-        suspend fun updateSingleManga(source: Source, manga: Manga) {
+        val configuredPerSourceConcurrency = libraryPreferences.libraryUpdatePerSourceConcurrency.get()
+            .coerceIn(1, MAX_PER_SOURCE_CONCURRENCY)
+
+        suspend fun updateSingleManga(source: Source, manga: Manga): Throwable? {
             currentCoroutineContext().ensureActive()
 
             // Don't continue to update if manga is not in library
             if (!isStillFavorite(manga.id)) {
-                return
+                return null
             }
 
+            var failure: Throwable? = null
             withUpdateNotification(
                 currentlyUpdatingManga,
                 progressCount,
@@ -538,6 +548,8 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
                         clearErrorFromDB(mangaId = manga.id)
                     }
                 } catch (e: Throwable) {
+                    currentCoroutineContext().ensureActive()
+                    failure = e
                     val errorMessage = when (e) {
                         is NoChaptersException ->
                             context.stringResource(MR.strings.no_chapters_error)
@@ -554,6 +566,7 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
                     failedUpdates.add(manga to errorMessage)
                 }
             }
+            return failure
         }
         // KMK <--
 
@@ -561,7 +574,7 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
             mangaToUpdate.groupBy { it.manga.source }
                 // SY -->
                 .filterNot {
-                    /* KMK --> */ !isManualGlobalUpdate && /* KMK <-- */ it.key in LIBRARY_UPDATE_EXCLUDED_SOURCES
+                    /* KMK --> */ !isManualUpdate && /* KMK <-- */ it.key in LIBRARY_UPDATE_EXCLUDED_SOURCES
                 }
                 // SY <--
                 // KMK -->
@@ -575,15 +588,11 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
                         val source = sourceManager.getOrStub(sourceId)
                         if (source.isLocal()) {
                             // Local manga only read disk: run in parallel without consuming a network source permit
-                            val localSemaphore = Semaphore(MAX_CONCURRENT_LOCAL)
-                            coroutineScope {
-                                mangaInSource.map { libraryManga ->
-                                    async {
-                                        localSemaphore.withPermit {
-                                            updateSingleManga(source, libraryManga.manga)
-                                        }
-                                    }
-                                }.awaitAll()
+                            runAdaptivePerSource(
+                                items = mangaInSource,
+                                concurrency = MAX_CONCURRENT_LOCAL,
+                            ) { libraryManga ->
+                                updateSingleManga(source, libraryManga.manga)
                             }
                             return@async
                         }
@@ -614,21 +623,17 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
                                 }
                             }
                             // KMK -->
-                            if (source is UnmeteredSource && !isMeteredDataSaver && mangaInSource.size > 1) {
-                                val unmeteredSemaphore = Semaphore(MAX_CONCURRENT_PER_UNMETERED_SOURCE)
-                                coroutineScope {
-                                    mangaInSource.map { libraryManga ->
-                                        async {
-                                            unmeteredSemaphore.withPermit {
-                                                updateSingleManga(source, libraryManga.manga)
-                                            }
-                                        }
-                                    }.awaitAll()
-                                }
-                            } else {
-                                mangaInSource.forEach { libraryManga ->
-                                    updateSingleManga(source, libraryManga.manga)
-                                }
+                            val sourceConcurrency = when {
+                                isMeteredDataSaver -> 1
+                                source is UnmeteredSource ->
+                                    maxOf(configuredPerSourceConcurrency, MAX_CONCURRENT_PER_UNMETERED_SOURCE)
+                                else -> configuredPerSourceConcurrency
+                            }
+                            runAdaptivePerSource(
+                                items = mangaInSource,
+                                concurrency = sourceConcurrency,
+                            ) { libraryManga ->
+                                updateSingleManga(source, libraryManga.manga)
                             }
                             // KMK <--
                         }
@@ -933,7 +938,13 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
         private const val MAX_CONCURRENT_SOURCES_METERED = 5
         private const val MAX_CONCURRENT_LOCAL = 4
         private const val MAX_CONCURRENT_PER_UNMETERED_SOURCE = 3
+        private const val MAX_PER_SOURCE_CONCURRENCY = 3
+        private const val RATE_LIMIT_BACKOFF_MS = 1_500L
         private const val FAVORITE_IDS_REFRESH_INTERVAL_MS = 2_000L
+
+        internal fun isManualUpdate(tags: Set<String>): Boolean {
+            return WORK_NAME_MANUAL in tags
+        }
 
         internal fun isManualGlobalUpdate(
             tags: Set<String>,
@@ -941,10 +952,68 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
             groupExtra: String?,
             targetMangaIds: Set<Long>?,
         ): Boolean {
-            return WORK_NAME_MANUAL in tags &&
+            return isManualUpdate(tags) &&
                 categoryId == -1L &&
                 groupExtra == null &&
                 targetMangaIds == null
+        }
+
+        internal fun isRateLimitOrCloudflareError(error: Throwable): Boolean {
+            return generateSequence(error) { it.cause }.any { cause ->
+                (cause is HttpException && (cause.code == 429 || cause.code == 503 || cause.code == 403)) ||
+                    cause::class.simpleName == "CloudflareBypassException" ||
+                    cause.message?.let { msg ->
+                        msg.contains("429") ||
+                            msg.contains("too many requests", ignoreCase = true) ||
+                            msg.contains("cloudflare", ignoreCase = true)
+                    } == true
+            }
+        }
+
+        /**
+         * Runs [action] across [items] using up to [concurrency] worker coroutines. If any item
+         * fails with a rate-limit (HTTP 429/503/403) or Cloudflare error, extra workers immediately
+         * retire so only worker 0 finishes the remaining items strictly sequentially (1 at a time)
+         * after a brief backoff pause.
+         */
+        internal suspend fun <T> runAdaptivePerSource(
+            items: List<T>,
+            concurrency: Int,
+            backoffDelayMs: Long = RATE_LIMIT_BACKOFF_MS,
+            action: suspend (T) -> Throwable?,
+        ) {
+            val workerCount = concurrency.coerceAtLeast(1).coerceAtMost(items.size)
+            if (workerCount <= 1) {
+                for (item in items) {
+                    val error = action(item)
+                    if (error != null && isRateLimitOrCloudflareError(error) && backoffDelayMs > 0L) {
+                        delay(backoffDelayMs)
+                    }
+                }
+                return
+            }
+
+            val nextIndex = AtomicInt(0)
+            val backedOff = AtomicBoolean(false)
+            coroutineScope {
+                List(workerCount) { workerIndex ->
+                    async {
+                        while (true) {
+                            if (workerIndex > 0 && backedOff.load()) break
+                            val index = nextIndex.fetchAndAdd(1)
+                            if (index >= items.size) break
+                            val error = action(items[index])
+                            if (error != null && isRateLimitOrCloudflareError(error)) {
+                                val firstBackoff = !backedOff.exchange(true)
+                                if (firstBackoff && backoffDelayMs > 0L) {
+                                    delay(backoffDelayMs)
+                                }
+                                if (workerIndex > 0) break
+                            }
+                        }
+                    }
+                }.awaitAll()
+            }
         }
         // KMK <--
 

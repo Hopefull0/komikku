@@ -229,6 +229,15 @@ object SettingsLibraryScreen : SearchableSettings {
                     title = stringResource(MR.strings.pref_library_update_show_tab_badge),
                 ),
                 // KMK -->
+                Preference.PreferenceItem.ListPreference(
+                    preference = libraryPreferences.libraryUpdatePerSourceConcurrency,
+                    entries = persistentMapOf(
+                        1 to stringResource(KMR.strings.pref_library_update_per_source_concurrency_1),
+                        2 to stringResource(KMR.strings.pref_library_update_per_source_concurrency_2),
+                        3 to stringResource(KMR.strings.pref_library_update_per_source_concurrency_3),
+                    ),
+                    title = stringResource(KMR.strings.pref_library_update_per_source_concurrency),
+                ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = libraryPreferences.showUpdatingProgressBanner,
                     title = stringResource(KMR.strings.pref_show_updating_progress_banner),

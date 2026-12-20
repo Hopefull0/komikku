@@ -263,4 +263,8 @@
     <string name="pref_compress_downloaded_pages_quality">Downloaded page WebP quality</string>
     <string name="pref_auto_data_saver_metered">Auto data saver on metered networks</string>
     <string name="pref_auto_data_saver_metered_summary">Cap reader preload to 2 pages, pause aggressive preloading &amp; page previews, and enable Data Saver on cellular networks</string>
+    <string name="pref_library_update_per_source_concurrency">Concurrent updates per source</string>
+    <string name="pref_library_update_per_source_concurrency_1">1 (Safest)</string>
+    <string name="pref_library_update_per_source_concurrency_2">2 (Faster, auto-backoff)</string>
+    <string name="pref_library_update_per_source_concurrency_3">3 (Fastest, auto-backoff)</string>
 </resources>
