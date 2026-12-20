@@ -4,19 +4,21 @@ import java.text.CollationKey
 import java.text.Collator
 import java.util.Locale
 
-private val collator by lazy {
+// KMK -->
+private val collator = ThreadLocal.withInitial {
     val locale = Locale.getDefault()
     Collator.getInstance(locale).apply {
         strength = Collator.PRIMARY
     }
 }
+// KMK <--
 
 fun String.compareToWithCollator(other: String): Int {
-    return collator.compare(this, other)
+    return /* KMK --> */ collator.get()!! /* KMK <-- */.compare(this, other)
 }
 
 // KMK -->
 fun String.toCollationKey(): CollationKey {
-    return collator.getCollationKey(this)
+    return collator.get()!!.getCollationKey(this)
 }
 // KMK <--

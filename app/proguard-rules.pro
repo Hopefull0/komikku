@@ -151,11 +151,22 @@
     public void destroy();
 }
 
-# Google Drive
--keep class com.google.api.services.** { *; }
-
-# Google OAuth
--keep class com.google.api.client.** { *; }
+# KMK -->
+# Google Drive & Google OAuth (narrowed to reflective @Key fields, GenericData models, and Drive/OAuth serialization)
+-keep class * extends com.google.api.client.util.GenericData {
+    <init>(...);
+    @com.google.api.client.util.Key <fields>;
+}
+-keepclassmembers class * {
+    @com.google.api.client.util.Key <fields>;
+}
+-keep class com.google.api.services.drive.model.** { *; }
+-keep class com.google.api.client.googleapis.json.** { *; }
+-keep class com.google.api.client.json.gson.** { *; }
+-keep class com.google.api.client.auth.oauth2.** { *; }
+-keep class com.google.api.client.googleapis.auth.oauth2.** { *; }
+-dontwarn com.google.api.client.**
+# KMK <--
 
 # SY -->
 # SqlCipher
@@ -174,9 +185,10 @@
 
 # Design library
 -dontwarn com.google.android.material.**
--keep class com.google.android.material.** { *; }
--keep interface com.google.android.material.** { *; }
--keep public class com.google.android.material.R$* { *; }
+# KMK -->
+# Material AAR consumer rules and AAPT2 layout keep rules preserve all inflated Material views;
+# avoid blanket keeping unused Material Components widgets and R$* classes.
+# KMK <--
 
 -keep class com.hippo.image.** { *; }
 -keep interface com.hippo.image.** { *; }
@@ -298,8 +310,11 @@
  -keep,allowoptimization class kotlin.coroutines.Continuation
  -keep,allowoptimization class * extends uy.kohesive.injekt.api.TypeReference
 
- # Keep apache http client
- -keep class org.apache.http.** { *; }
+# KMK -->
+# Apache HttpClient is not used at runtime (GoogleDriveSyncService uses NetHttpTransport and
+# HttpStatus constants are compile-time inlined); let R8 strip unused Apache HTTP classes.
+-dontwarn org.apache.http.**
+# KMK <--
 
 # Suggested rules
 -dontwarn com.oracle.svm.core.annotate.AutomaticFeature

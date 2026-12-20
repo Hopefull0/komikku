@@ -125,7 +125,10 @@ android {
                 "libconscrypt_jni",
                 "libimagedecoder",
                 "libquickjs",
-                "libsqlite3x",
+                // KMK -->
+                "libsqlcipher",
+                "libzstd-kmp",
+                // KMK <--
             )
                 .map { "**/$it.so" }
         }
@@ -142,6 +145,14 @@ android {
                 "META-INF/LICENSE",
                 "META-INF/NOTICE",
                 "META-INF/README.md",
+                // KMK -->
+                "META-INF/AL2.0",
+                "META-INF/LGPL2.1",
+                "META-INF/LICENSE.md",
+                "META-INF/LICENSE-notice.md",
+                "META-INF/NOTICE.txt",
+                "META-INF/maven/**",
+                // KMK <--
             )
         }
     }
