@@ -20,10 +20,12 @@
         tools:visibility="visible" />
 
 
-    <me.zhanghai.android.materialratingbar.MaterialRatingBar
+    <!-- KMK -->
+    <RatingBar
         android:id="@+id/rating_bar"
+        style="?android:attr/ratingBarStyleSmall"
         android:layout_width="wrap_content"
-        android:layout_height="20dp"
+        android:layout_height="wrap_content"
         android:layout_gravity="center_horizontal"
         android:layout_marginStart="16dp"
         android:focusable="false"
@@ -34,6 +36,7 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent"
         tools:visibility="visible" />
+    <!-- KMK -->
 
     <Button
         android:id="@+id/more_info"

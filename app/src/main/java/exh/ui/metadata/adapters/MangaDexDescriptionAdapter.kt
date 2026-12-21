@@ -53,8 +53,8 @@ fun MangaDexDescription(state: State.Success, openMetadataViewer: () -> Unit) {
             binding.rating.isVisible = ratingFloat != null
             binding.ratingBar.isVisible = ratingFloat != null
             // KMK -->
-            binding.ratingBar.supportProgressTintList = ColorStateList.valueOf(ratingBarColor)
-            binding.ratingBar.supportSecondaryProgressTintList = ColorStateList.valueOf(ratingBarSecondaryColor)
+            binding.ratingBar.progressTintList = ColorStateList.valueOf(ratingBarColor)
+            binding.ratingBar.secondaryProgressTintList = ColorStateList.valueOf(ratingBarSecondaryColor)
             binding.rating.setTextColor(textColor)
 
             binding.moreInfo.bindDrawable(context, R.drawable.ic_info_24dp, iconColor)

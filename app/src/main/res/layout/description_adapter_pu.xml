@@ -92,14 +92,17 @@
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toBottomOf="@+id/uploader">
 
-            <me.zhanghai.android.materialratingbar.MaterialRatingBar
+            <!-- KMK -->
+            <RatingBar
                 android:id="@+id/rating_bar"
+                style="?android:attr/ratingBarStyleSmall"
                 android:layout_width="wrap_content"
-                android:layout_height="20dp"
+                android:layout_height="wrap_content"
                 android:focusable="false"
                 android:isIndicator="true"
                 android:numStars="5"
                 android:stepSize="0.5" />
+            <!-- KMK -->
 
             <com.google.android.material.textview.MaterialTextView
                 android:id="@+id/rating"

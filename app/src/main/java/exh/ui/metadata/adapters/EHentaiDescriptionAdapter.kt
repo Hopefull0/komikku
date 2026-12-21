@@ -120,8 +120,8 @@ fun EHentaiDescription(
             binding.rating.text =
                 (ratingFloat ?: 0F).toString() + " - " + MetadataUIUtil.getRatingString(context, ratingFloat?.times(2))
             // KMK -->
-            binding.ratingBar.supportProgressTintList = ColorStateList.valueOf(ratingBarColor)
-            binding.ratingBar.supportSecondaryProgressTintList = ColorStateList.valueOf(ratingBarSecondaryColor)
+            binding.ratingBar.progressTintList = ColorStateList.valueOf(ratingBarColor)
+            binding.ratingBar.secondaryProgressTintList = ColorStateList.valueOf(ratingBarSecondaryColor)
             binding.rating.setTextColor(textColor)
 
             binding.moreInfo.bindDrawable(context, R.drawable.ic_info_24dp, iconColor)

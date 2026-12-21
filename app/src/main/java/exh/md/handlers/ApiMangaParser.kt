@@ -220,26 +220,6 @@ class ApiMangaParser(
         }
     }
 
-    /* private fun filterChapterForChecking(serializer: ApiMangaSerializer): List<ChapterSerializer> {
-         serializer.data.chapters ?: return emptyList()
-         return serializer.data.chapters.asSequence()
-             .filter { langs.contains(it.language) }
-             .filter {
-                 it.chapter?.let { chapterNumber ->
-                     if (chapterNumber.toDoubleOrNull() == null) {
-                         return@filter false
-                     }
-                     return@filter true
-                 }
-                 return@filter false
-             }.toList()
-     }*/
-
-    /*private fun isOneShot(chapter: ChapterSerializer, finalChapterNumber: String): Boolean {
-        return chapter.title.equals("oneshot", true) ||
-            ((chapter.chapter.isNullOrEmpty() || chapter.chapter == "0") && MdUtil.validOneShotFinalChapters.contains(finalChapterNumber))
-    }*/
-
     private fun parseStatus(status: String?) = when (status) {
         "ongoing" -> SManga.ONGOING
         "completed" -> SManga.PUBLISHING_FINISHED

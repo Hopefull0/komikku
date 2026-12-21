@@ -82,8 +82,8 @@ fun PururinDescription(state: State.Success, openMetadataViewer: () -> Unit) {
                 (round((ratingFloat ?: 0F) * 100.0) / 100.0).toString() + " - " +
                 MetadataUIUtil.getRatingString(context, ratingFloat?.times(2))
             // KMK -->
-            binding.ratingBar.supportProgressTintList = ColorStateList.valueOf(ratingBarColor)
-            binding.ratingBar.supportSecondaryProgressTintList = ColorStateList.valueOf(ratingBarSecondaryColor)
+            binding.ratingBar.progressTintList = ColorStateList.valueOf(ratingBarColor)
+            binding.ratingBar.secondaryProgressTintList = ColorStateList.valueOf(ratingBarSecondaryColor)
             binding.rating.setTextColor(textColor)
 
             binding.moreInfo.bindDrawable(context, R.drawable.ic_info_24dp, iconColor)

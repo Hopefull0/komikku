@@ -25,9 +25,5 @@ insert:
 INSERT INTO search_tags (manga_id, namespace, name, type)
 VALUES (?, ?, ?, ?);
 
-insertItem:
-INSERT INTO search_tags (_id, manga_id, namespace, name, type)
-VALUES ?;
-
 deleteAll:
 DELETE FROM search_titles;
