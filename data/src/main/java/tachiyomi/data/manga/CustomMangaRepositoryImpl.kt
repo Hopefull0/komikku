@@ -6,11 +6,16 @@ import kotlinx.serialization.json.Json
 import tachiyomi.domain.manga.model.CustomMangaInfo
 import tachiyomi.domain.manga.repository.CustomMangaRepository
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 class CustomMangaRepositoryImpl(context: Context) : CustomMangaRepository {
     private val editJson = File(context.getExternalFilesDir(null), "edits.json")
 
-    private val customMangaMap = fetchCustomData()
+    // KMK -->
+    private val customMangaMap: ConcurrentHashMap<Long, CustomMangaInfo> by lazy {
+        ConcurrentHashMap(fetchCustomData())
+    }
+    // KMK <--
 
     override fun get(mangaId: Long) = customMangaMap[mangaId]
 
@@ -40,20 +45,24 @@ class CustomMangaRepositoryImpl(context: Context) : CustomMangaRepository {
     }
 
     override fun set(mangaInfo: CustomMangaInfo) {
-        if (
-            mangaInfo.title == null &&
-            mangaInfo.author == null &&
-            mangaInfo.artist == null &&
-            mangaInfo.thumbnailUrl == null &&
-            mangaInfo.description == null &&
-            mangaInfo.genre == null &&
-            mangaInfo.status == null
-        ) {
-            customMangaMap.remove(mangaInfo.id)
-        } else {
-            customMangaMap[mangaInfo.id] = mangaInfo
+        // KMK -->
+        synchronized(this) {
+            if (
+                mangaInfo.title == null &&
+                mangaInfo.author == null &&
+                mangaInfo.artist == null &&
+                mangaInfo.thumbnailUrl == null &&
+                mangaInfo.description == null &&
+                mangaInfo.genre == null &&
+                mangaInfo.status == null
+            ) {
+                customMangaMap.remove(mangaInfo.id)
+            } else {
+                customMangaMap[mangaInfo.id] = mangaInfo
+            }
+            saveCustomInfo()
         }
-        saveCustomInfo()
+        // KMK <--
     }
 
     private fun saveCustomInfo() {

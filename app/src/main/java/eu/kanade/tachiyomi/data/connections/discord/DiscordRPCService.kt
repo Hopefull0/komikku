@@ -25,15 +25,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.serialization.json.Json
+import logcat.LogPriority
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.lang.withIOContext
+import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.category.model.Category.Companion.UNCATEGORIZED_ID
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.kmk.KMR
 import tachiyomi.i18n.sy.SYMR
-import timber.log.Timber
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import uy.kohesive.injekt.injectLazy
@@ -46,14 +47,16 @@ class DiscordRPCService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        Timber.tag(TAG).i("Starting Discord RPC service")
+        // KMK -->
+        logcat(LogPriority.INFO) { "Starting Discord RPC service" }
+        // KMK <--
 
         val token = connectionsPreferences.connectionsToken(connectionsManager.discord).get()
 
         // KMK -->
         // Create RPC client only if token is valid
         if (token.isBlank()) {
-            Timber.tag(TAG).w("Discord RPC disabled due to missing token")
+            logcat(LogPriority.WARN) { "Discord RPC disabled due to missing token" }
             connectionsPreferences.enableDiscordRPC.set(false)
             stopSelf()
             return
@@ -76,11 +79,11 @@ class DiscordRPCService : Service() {
             try {
                 discordScope.launchIO { setScreen(this@DiscordRPCService) }
             } catch (e: Exception) {
-                Timber.tag(TAG).e(e, "Error setting initial screen: ${e.message}")
+                logcat(LogPriority.ERROR, e) { "Error setting initial screen: ${e.message}" }
                 stopSelf()
             }
         } catch (e: Exception) {
-            Timber.tag(TAG).e(e, "Failed to initialize Discord RPC: ${e.message}")
+            logcat(LogPriority.ERROR, e) { "Failed to initialize Discord RPC: ${e.message}" }
             connectionsPreferences.enableDiscordRPC.set(false)
             stopSelf()
         }
@@ -102,7 +105,9 @@ class DiscordRPCService : Service() {
         when (intent?.action) {
             ACTION_RESTART -> restartRPC()
             STOP_SERVICE -> {
-                Timber.tag(TAG).i("Stopping Discord RPC service")
+                // KMK -->
+                logcat(LogPriority.INFO) { "Stopping Discord RPC service" }
+                // KMK <--
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -112,7 +117,9 @@ class DiscordRPCService : Service() {
 
     private fun restartRPC() {
         try {
-            Timber.tag(TAG).i("Restarting Discord RPC service")
+            // KMK -->
+            logcat(LogPriority.INFO) { "Restarting Discord RPC service" }
+            // KMK <--
             // Close existing RPC connection
             rpc?.closeRPC()
             rpc = null
@@ -120,7 +127,9 @@ class DiscordRPCService : Service() {
             // Get fresh token and status
             val token = connectionsPreferences.connectionsToken(connectionsManager.discord).get()
             if (token.isBlank()) {
-                Timber.tag(TAG).w("Discord RPC restart failed due to missing token")
+                // KMK -->
+                logcat(LogPriority.WARN) { "Discord RPC restart failed due to missing token" }
+                // KMK <--
                 stopSelf()
                 return
             }
@@ -136,9 +145,11 @@ class DiscordRPCService : Service() {
             discordScope.launchIO {
                 setScreen(this@DiscordRPCService)
             }
-            Timber.tag(TAG).i("Discord RPC restarted successfully")
+            // KMK -->
+            logcat(LogPriority.INFO) { "Discord RPC restarted successfully" }
         } catch (e: Exception) {
-            Timber.tag(TAG).e(e, "Failed to restart Discord RPC: ${e.message}")
+            logcat(LogPriority.ERROR, e) { "Failed to restart Discord RPC: ${e.message}" }
+            // KMK <--
             stopSelf()
         }
     }
@@ -186,7 +197,9 @@ class DiscordRPCService : Service() {
             // KMK <--
             val token = connectionsPreferences.connectionsToken(connectionsManager.discord).get()
             if (token.isBlank()) {
-                Timber.tag(TAG).w("Discord RPC not started due to missing token")
+                // KMK -->
+                logcat(LogPriority.WARN) { "Discord RPC not started due to missing token" }
+                // KMK <--
                 connectionsPreferences.enableDiscordRPC.set(false)
             } else if (rpc == null) {
                 since = System.currentTimeMillis()
@@ -208,7 +221,9 @@ class DiscordRPCService : Service() {
                     try {
                         context.startService(stopIntent)
                     } catch (e: Exception) {
-                        Timber.tag(TAG).e(e, "Failed to stop Discord RPC service: ${e.message}")
+                        // KMK -->
+                        logcat(LogPriority.ERROR, e) { "Failed to stop Discord RPC service: ${e.message}" }
+                        // KMK <--
                     }
                 }, delay)
             } else {
@@ -218,7 +233,9 @@ class DiscordRPCService : Service() {
                 try {
                     context.startService(stopIntent)
                 } catch (e: Exception) {
-                    Timber.tag(TAG).e(e, "Failed to stop Discord RPC service: ${e.message}")
+                    // KMK -->
+                    logcat(LogPriority.ERROR, e) { "Failed to stop Discord RPC service: ${e.message}" }
+                    // KMK <--
                 }
             }
         }
@@ -232,13 +249,17 @@ class DiscordRPCService : Service() {
                 try {
                     context.startForegroundService(restartIntent)
                 } catch (e: Exception) {
-                    Timber.tag(TAG).e(e, "Failed to send restart intent: ${e.message}")
+                    // KMK -->
+                    logcat(LogPriority.ERROR, e) { "Failed to send restart intent: ${e.message}" }
+                    // KMK <--
                     // Fallback to stop/start if service isn't running
                     stop(context, 0L)
                     handler.postDelayed({ start(context, connectionsManager) }, 1000L)
                 }
             } else if (token.isBlank()) {
-                Timber.tag(TAG).w("Discord RPC not started due to missing token")
+                // KMK -->
+                logcat(LogPriority.WARN) { "Discord RPC not started due to missing token" }
+                // KMK <--
                 connectionsPreferences.enableDiscordRPC.set(false)
             }
         }
@@ -394,12 +415,18 @@ class DiscordRPCService : Service() {
         ) {
             // Early return if any required data is missing
             if (rpc == null) {
-                Timber.tag(TAG).w("RPC client is null, skipping reader activity update")
+                // KMK -->
+                logcat(LogPriority.WARN) { "RPC client is null, skipping reader activity update" }
+                // KMK <--
                 return
             }
 
             if (readerData.thumbnailUrl == null || readerData.mangaId == null) {
-                Timber.tag(TAG).w("Missing required data for reader activity: thumbnailUrl=${readerData.thumbnailUrl}, mangaId=${readerData.mangaId}")
+                // KMK -->
+                logcat(LogPriority.WARN) {
+                    "Missing required data for reader activity: thumbnailUrl=${readerData.thumbnailUrl}, mangaId=${readerData.mangaId}"
+                }
+                // KMK <--
                 return
             }
 
@@ -430,7 +457,9 @@ class DiscordRPCService : Service() {
                     }
                 }
             } catch (e: Exception) {
-                Timber.tag(TAG).e(e, "Error setting reader activity: ${e.message}")
+                // KMK -->
+                logcat(LogPriority.ERROR, e) { "Error setting reader activity: ${e.message}" }
+                // KMK <--
             }
         }
 
@@ -515,7 +544,9 @@ class DiscordRPCService : Service() {
                     ?.also { resolved -> thumbnailCache.put(thumbnailUrl, resolved) }
                 // KMK <--
             } catch (e: Exception) {
-                Timber.tag(TAG).e(e, "Error getting Discord URI: ${e.message}")
+                // KMK -->
+                logcat(LogPriority.ERROR, e) { "Error getting Discord URI: ${e.message}" }
+                // KMK <--
                 null
             }
         }

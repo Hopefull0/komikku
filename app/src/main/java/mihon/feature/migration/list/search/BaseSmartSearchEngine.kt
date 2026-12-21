@@ -1,6 +1,5 @@
 package mihon.feature.migration.list.search
 
-import com.aallam.similarity.NormalizedLevenshtein
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.supervisorScope
@@ -13,13 +12,13 @@ abstract class BaseSmartSearchEngine<T>(
     private val extraSearchParams: String? = null,
     private val eligibleThreshold: Double = MIN_ELIGIBLE_THRESHOLD,
 ) {
-    private val normalizedLevenshtein = NormalizedLevenshtein()
-
     protected abstract fun getTitle(result: T): String
 
     protected suspend fun regularSearch(searchAction: SearchAction<T>, title: String): T? {
         return baseSearch(searchAction, listOf(title)) {
-            normalizedLevenshtein.similarity(title, getTitle(it))
+            // KMK -->
+            normalizedLevenshteinSimilarity(title, getTitle(it))
+            // KMK <--
         }
     }
 
@@ -30,7 +29,9 @@ abstract class BaseSmartSearchEngine<T>(
 
         return baseSearch(searchAction, queries) {
             val cleanedMangaTitle = cleanDeepSearchTitle(getTitle(it))
-            normalizedLevenshtein.similarity(cleanedTitle, cleanedMangaTitle)
+            // KMK -->
+            normalizedLevenshteinSimilarity(cleanedTitle, cleanedMangaTitle)
+            // KMK <--
         }
     }
 
@@ -162,3 +163,34 @@ abstract class BaseSmartSearchEngine<T>(
 }
 
 data class SearchEntry<T>(val entry: T, val distance: Double)
+
+// KMK -->
+internal fun normalizedLevenshteinSimilarity(s1: String, s2: String): Double {
+    if (s1 == s2) return 1.0
+    val maxLen = maxOf(s1.length, s2.length)
+    if (maxLen == 0) return 1.0
+    val (shorter, longer) = if (s1.length <= s2.length) s1 to s2 else s2 to s1
+    val m = shorter.length
+    val n = longer.length
+    if (m == 0) return 0.0
+
+    var prev = IntArray(m + 1) { it }
+    var curr = IntArray(m + 1)
+    for (j in 1..n) {
+        curr[0] = j
+        val lj = longer[j - 1]
+        for (i in 1..m) {
+            val cost = if (shorter[i - 1] == lj) 0 else 1
+            curr[i] = minOf(
+                curr[i - 1] + 1,
+                prev[i] + 1,
+                prev[i - 1] + cost,
+            )
+        }
+        val tmp = prev
+        prev = curr
+        curr = tmp
+    }
+    return 1.0 - (prev[m].toDouble() / maxLen)
+}
+// KMK <--

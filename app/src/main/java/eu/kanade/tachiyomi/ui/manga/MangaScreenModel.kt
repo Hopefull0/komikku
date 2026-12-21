@@ -310,11 +310,54 @@ class MangaScreenModel(
 
     init {
         screenModelScope.launchIO {
+            // KMK -->
+            val initialManga = getManga.await(mangaId)
+            val isMerged = initialManga?.source == MERGED_SOURCE_ID
+            val needsMetadata = initialManga == null ||
+                !sourceManager.isInitialized.value ||
+                sourceManager.get(initialManga.source)?.getMainSource<MetadataSource<*, *>>() != null
+
+            val mergedChaptersFlow = if (isMerged) {
+                getMergedChaptersByMangaId.subscribe(mangaId, true, applyFilter = true)
+                    .distinctUntilChanged()
+            } else {
+                flowOf(emptyList())
+            }
+            val flatMetadataFlow = if (needsMetadata) {
+                getFlatMetadata.subscribe(mangaId)
+                    .distinctUntilChanged()
+            } else {
+                flowOf(null)
+            }
+            val mergedDataFlow = if (isMerged) {
+                combine(
+                    getMergedMangaById.subscribe(mangaId)
+                        .distinctUntilChanged(),
+                    getMergedReferencesById.subscribe(mangaId)
+                        .distinctUntilChanged(),
+                ) { manga, references ->
+                    if (manga.isNotEmpty()) {
+                        MergedMangaData(
+                            references,
+                            manga.associateBy { it.id },
+                            references.map { it.mangaSourceId }.distinct()
+                                .map { sourceManager.getOrStub(it) },
+                        )
+                    } else {
+                        null
+                    }
+                }
+            } else {
+                flowOf(null)
+            }
+            // KMK <--
+
             getMangaAndChapters.subscribe(mangaId, applyFilter = true).distinctUntilChanged()
                 // SY -->
                 .combine(
-                    getMergedChaptersByMangaId.subscribe(mangaId, true, applyFilter = true)
-                        .distinctUntilChanged(),
+                    // KMK -->
+                    mergedChaptersFlow,
+                    // KMK <--
                 ) { (manga, chapters), mergedChapters ->
                     if (manga.source == MERGED_SOURCE_ID) {
                         manga to mergedChapters
@@ -347,29 +390,16 @@ class MangaScreenModel(
                     }
                 }
                 .combine(
-                    getFlatMetadata.subscribe(mangaId)
-                        .distinctUntilChanged(),
+                    // KMK -->
+                    flatMetadataFlow,
+                    // KMK <--
                 ) { pair, flatMetadata ->
                     CombineState(pair, flatMetadata)
                 }
                 .combine(
-                    combine(
-                        getMergedMangaById.subscribe(mangaId)
-                            .distinctUntilChanged(),
-                        getMergedReferencesById.subscribe(mangaId)
-                            .distinctUntilChanged(),
-                    ) { manga, references ->
-                        if (manga.isNotEmpty()) {
-                            MergedMangaData(
-                                references,
-                                manga.associateBy { it.id },
-                                references.map { it.mangaSourceId }.distinct()
-                                    .map { sourceManager.getOrStub(it) },
-                            )
-                        } else {
-                            null
-                        }
-                    },
+                    // KMK -->
+                    mergedDataFlow,
+                    // KMK <--
                 ) { state, mergedData ->
                     state.copy(mergedData = mergedData)
                 }

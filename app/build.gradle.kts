@@ -314,14 +314,12 @@ dependencies {
     // KMK <--
 
     // Logging
-    implementation(libs.timber)
+    // KMK -->
     implementation(libs.logcat)
+    // KMK <--
 
     // Shizuku
     implementation(libs.bundles.shizuku)
-
-    // String similarity
-    implementation(libs.stringSimilarity)
 
     // Tests
     testImplementation(libs.bundles.test)

@@ -37,6 +37,10 @@ import kotlin.random.Random
 
     /* SY --> */ open /* SY <-- */val cookieJar = AndroidCookieJar()
 
+    // KMK -->
+    private val sharedConnectionPool = ConnectionPool(16, 2, TimeUnit.MINUTES)
+    // KMK <--
+
     /**
      * Timeout in unit of seconds.
      */
@@ -53,7 +57,7 @@ import kotlin.random.Random
             .connectTimeout(connectTimeout, TimeUnit.SECONDS)
             .readTimeout(readTimeout, TimeUnit.SECONDS)
             .callTimeout(callTimeout, TimeUnit.SECONDS)
-            .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
+            .connectionPool(sharedConnectionPool)
             .dispatcher(
                 Dispatcher().apply {
                     maxRequests = 64
@@ -108,6 +112,12 @@ import kotlin.random.Random
             )
             .build()
     }
+
+    // KMK -->
+    fun evictIdleConnections() {
+        sharedConnectionPool.evictAll()
+    }
+    // KMK <--
 
     // KMK -->
     /**

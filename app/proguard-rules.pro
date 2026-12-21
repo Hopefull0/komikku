@@ -5,16 +5,9 @@
 -keep,allowshrinking class * extends uy.kohesive.injekt.api.FullTypeReference
 
 # KMK -->
-# AndroidSourceManager creates the in-app delegated sources by reflection, which R8 can't see, so without this it
-# takes them as never created, strips their code and assumes HttpSource never has a delegate
--keep class * extends exh.source.DelegatedHttpSource {
-    <init>(eu.kanade.tachiyomi.source.online.HttpSource, android.content.Context);
-}
-# KMK <--
-
-# Keep common dependencies used in extensions
+# Keep common dependencies used in extensions (exclude unused kotlin.reflect.jvm.internal.impl.** so R8 can shrink it)
 -keep,allowoptimization class androidx.preference.** { public protected *; }
--keep,allowoptimization class kotlin.** { public protected *; }
+-keep,allowoptimization class !kotlin.reflect.jvm.internal.impl.**,kotlin.** { public protected *; }
 -keep,allowoptimization class kotlinx.coroutines.** { public protected *; }
 -keep,allowoptimization class kotlinx.serialization.** { public protected *; }
 -keep,allowoptimization class kotlin.time.** { public protected *; }
@@ -25,9 +18,7 @@
 -keep,allowoptimization class app.cash.quickjs.** { public protected *; }
 -keep,allowoptimization class uy.kohesive.injekt.** { public protected *; }
 -keep,allowoptimization class com.squareup.zstd.** { public protected *; }
-
-# Debug functions
--keep,allowoptimization class exh.debug.DebugFunctions { public *; }
+# KMK <--
 
 -keepclassmembers class * implements java.io.Serializable {
     java.lang.Object writeReplace();
@@ -116,12 +107,6 @@
 }
 ##---------------End: proguard configuration for kotlinx.serialization  ----------
 
-# === Reactive network: https://github.com/pwittchen/ReactiveNetwork/tree/v0.12.4#proguard-configuration
--dontwarn com.github.pwittchen.reactivenetwork.library.rx2.ReactiveNetwork
--dontwarn io.reactivex.functions.Function
--dontwarn rx.internal.util.**
--dontwarn sun.misc.Unsafe
-
 # === Okhttp: https://github.com/square/okhttp/blob/3637fc56f70f87da696847defd311dbfb28e87b5/okhttp/src/main/resources/META-INF/proguard/okhttp3.pro
 # JSR 305 annotations are for embedding nullability information.
 -dontwarn javax.annotation.**
@@ -134,9 +119,6 @@
 
 # === Okio: https://github.com/square/okio/tree/9b8545e7fa267c9d89753283990f24a35cd69cd6#proguard
 -dontwarn okio.**
-
-# === Keep RxAndroid, https://github.com/ReactiveX/RxAndroid/issues/350
--keep class rx.android.** { *; }
 
 # XmlUtil
 -keep public enum nl.adaptivity.xmlutil.EventType { *; }
@@ -190,32 +172,17 @@
 # avoid blanket keeping unused Material Components widgets and R$* classes.
 # KMK <--
 
--keep class com.hippo.image.** { *; }
--keep interface com.hippo.image.** { *; }
-
 # === Injekt
 ## From original config: "Attempt to fix: java.lang.NoClassDefFoundError: uy.kohesive.injekt.registry.default.DefaultRegistrar$NOKEY$1"
 -keep class uy.kohesive.injekt.** { *; }
 
-# === RxBinding
--dontwarn com.google.auto.value.AutoValue
-
 # === Crashlytics
--keepattributes *Annotation*
 -keepattributes SourceFile,LineNumberTable
--keep class com.crashlytics.** { *; }
--dontwarn com.crashlytics.**
 -keep class com.google.firebase.crashlytics.** { *; }
 -keep public class * extends java.lang.Exception  # Optional: Keep custom exceptions.
 
-# === Humanize + Guava: https://github.com/google/guava/wiki/UsingProGuardWithGuava
+# === Guava: https://github.com/google/guava/wiki/UsingProGuardWithGuava
 -dontwarn javax.lang.model.element.Modifier
--keep class org.ocpsoft.prettytime.i18n.**
-
-# Note: We intentionally don't add the flags we'd need to make Enums work.
-# That's because the Proguard configuration required to make it work on
-# optimized code would preclude lots of optimization, like converting enums
-# into ints.
 
 # Throwables uses internal APIs for lazy stack trace resolution
 -dontnote sun.misc.SharedSecrets
@@ -229,13 +196,9 @@
 }
 
 # FinalizableReferenceQueue calls this reflectively
-# Proguard is intelligent enough to spot the use of reflection onto this, so we
-# only need to keep the names, and allow it to be stripped out if
-# FinalizableReferenceQueue is unused.
 -keepnames class com.google.common.base.internal.Finalizer {
   *** startFinalizer(...);
 }
-# However, it cannot "spot" that this method needs to be kept IF the class is.
 -keepclassmembers class com.google.common.base.internal.Finalizer {
   *** startFinalizer(...);
 }
@@ -246,11 +209,6 @@
   void finalizeReferent();
 }
 
-# Striped64, LittleEndianByteArray, UnsignedBytes, AbstractFuture
--dontwarn sun.misc.Unsafe
-
-# Striped64 appears to make some assumptions about object layout that
-# really might not be safe. This should be investigated.
 -keepclassmembers class com.google.common.cache.Striped64 {
   *** base;
   *** busy;
@@ -264,8 +222,6 @@
 -keep class java.lang.Throwable {
   *** addSuppressed(...);
 }
-
-# Futures.getChecked, in both of its variants, is incompatible with proguard.
 
 # Used by AtomicReferenceFieldUpdater and sun.misc.Unsafe
 -keepclassmembers class com.google.common.util.concurrent.AbstractFuture** {
@@ -283,32 +239,15 @@
   *** seenExceptions;
 }
 
-# Since Unsafe is using the field offsets of these inner classes, we don't want
-# to have class merging or similar tricks applied to these classes and their
-# fields. It's safe to allow obfuscation, since the by-name references are
-# already preserved in the -keep statement above.
 -keep,allowshrinking,allowobfuscation class com.google.common.util.concurrent.AbstractFuture** {
   <fields>;
 }
 
-# Futures.getChecked (which often won't work with Proguard anyway) uses this. It
-# has a fallback, but again, don't use Futures.getChecked on Android regardless.
 -dontwarn java.lang.ClassValue
 
-# MoreExecutors references AppEngine
--dontnote com.google.appengine.api.ThreadManager
--keep class com.google.appengine.api.ThreadManager {
-  static *** currentRequestThreadFactory(...);
-}
--dontnote com.google.apphosting.api.ApiProxy
--keep class com.google.apphosting.api.ApiProxy {
-  static *** getCurrentEnvironment (...);
-}
-
 # R8 full mode
- -keepattributes Signature
- -keep,allowoptimization class kotlin.coroutines.Continuation
- -keep,allowoptimization class * extends uy.kohesive.injekt.api.TypeReference
+-keep,allowoptimization class kotlin.coroutines.Continuation
+-keep,allowoptimization class * extends uy.kohesive.injekt.api.TypeReference
 
 # KMK -->
 # Apache HttpClient is not used at runtime (GoogleDriveSyncService uses NetHttpTransport and

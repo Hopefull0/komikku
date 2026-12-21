@@ -179,8 +179,44 @@ class PagerPageHolder(
 
         val streamFn = page.stream ?: return
         val streamFn2 = extraPage?.stream
+        // KMK -->
+        val canUseFileFastPath = extraPage == null &&
+            !viewer.config.dualPageSplit &&
+            !viewer.config.dualPageRotateToFit &&
+            !viewer.config.automaticBackground &&
+            (
+                viewer.config.centerMarginType and PagerConfig.CenterMarginType.WIDE_PAGE_CENTER_MARGIN == 0 ||
+                    viewer.config.imageCropBorders
+                )
+        val imageFile = page.imageFile?.takeIf { canUseFileFastPath && it.isFile }
+        val imageConfig = Config(
+            zoomDuration = viewer.config.doubleTapAnimDuration,
+            minimumScaleType = viewer.config.imageScaleType,
+            cropBorders = viewer.config.imageCropBorders,
+            zoomStartPosition = viewer.config.imageZoomType,
+            landscapeZoom = viewer.config.landscapeZoom,
+            disableZoomIn = viewer.config.disableZoomIn,
+            doubleTapZoom = viewer.config.doubleTapZoom,
+            landscapeZoomScaleType = viewer.config.landscapeZoomScaleType,
+        )
+        // KMK <--
 
         try {
+            // KMK -->
+            if (imageFile != null) {
+                val isAnimated = withIOContext {
+                    ImageUtil.isAnimatedAndSupported(imageFile)
+                }
+                withUIContext {
+                    setImage(imageFile, isAnimated, imageConfig)
+                    if (!isAnimated) {
+                        pageBackground = null
+                    }
+                    removeErrorLayout()
+                }
+                return
+            }
+            // KMK <--
             val (source, isAnimated, background) = withIOContext {
                 streamFn().buffered(16).use { source ->
                     // SY -->
@@ -210,18 +246,9 @@ class PagerPageHolder(
                 setImage(
                     source,
                     isAnimated,
-                    Config(
-                        zoomDuration = viewer.config.doubleTapAnimDuration,
-                        minimumScaleType = viewer.config.imageScaleType,
-                        cropBorders = viewer.config.imageCropBorders,
-                        zoomStartPosition = viewer.config.imageZoomType,
-                        landscapeZoom = viewer.config.landscapeZoom,
-                        // KMK -->
-                        disableZoomIn = viewer.config.disableZoomIn,
-                        doubleTapZoom = viewer.config.doubleTapZoom,
-                        landscapeZoomScaleType = viewer.config.landscapeZoomScaleType,
-                        // KMK <--
-                    ),
+                    // KMK -->
+                    imageConfig,
+                    // KMK <--
                 )
                 if (!isAnimated) {
                     pageBackground = background
@@ -349,7 +376,14 @@ class PagerPageHolder(
 
     private fun decodeImage(imageSource: BufferedSource): Bitmap? {
         return try {
-            ImageDecoder.newInstance(imageSource.inputStream())?.decode()
+            // KMK -->
+            val decoder = ImageDecoder.newInstance(imageSource.inputStream()) ?: return null
+            try {
+                decoder.decode()
+            } finally {
+                decoder.recycle()
+            }
+            // KMK <--
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Cannot decode image" }
             null

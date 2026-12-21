@@ -16,6 +16,7 @@ import androidx.annotation.AttrRes
 import androidx.annotation.CallSuper
 import androidx.annotation.StyleRes
 import androidx.appcompat.widget.AppCompatImageView
+import androidx.core.net.toUri
 import androidx.core.os.postDelayed
 import androidx.core.view.isVisible
 import coil3.BitmapImage
@@ -23,6 +24,7 @@ import coil3.asDrawable
 import coil3.dispose
 import coil3.imageLoader
 import coil3.request.CachePolicy
+import coil3.request.Disposable
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.request.crossfade
@@ -45,6 +47,7 @@ import okio.BufferedSource
 import tachiyomi.core.common.util.system.ImageUtil
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import java.io.File
 
 /**
  * A wrapper view for showing page image.
@@ -69,6 +72,10 @@ open class ReaderPageImageView @JvmOverloads constructor(
     private var pageView: View? = null
 
     private var config: Config? = null
+
+    // KMK -->
+    private var pendingImageDisposable: Disposable? = null
+    // KMK <--
 
     var onImageLoaded: (() -> Unit)? = null
     var onImageLoadError: ((Throwable?) -> Unit)? = null
@@ -154,6 +161,10 @@ open class ReaderPageImageView @JvmOverloads constructor(
     }
 
     fun setImage(drawable: Drawable, config: Config) {
+        // KMK -->
+        pendingImageDisposable?.dispose()
+        pendingImageDisposable = null
+        // KMK <--
         this.config = config
         if (drawable is Animatable) {
             prepareAnimatedImageView()
@@ -165,6 +176,10 @@ open class ReaderPageImageView @JvmOverloads constructor(
     }
 
     fun setImage(source: BufferedSource, isAnimated: Boolean, config: Config) {
+        // KMK -->
+        pendingImageDisposable?.dispose()
+        pendingImageDisposable = null
+        // KMK <--
         this.config = config
         if (isAnimated) {
             prepareAnimatedImageView()
@@ -175,12 +190,33 @@ open class ReaderPageImageView @JvmOverloads constructor(
         }
     }
 
-    fun recycle() = pageView?.let {
-        when (it) {
-            is SubsamplingScaleImageView -> it.recycle()
-            is AppCompatImageView -> it.dispose()
+    // KMK -->
+    fun setImage(file: File, isAnimated: Boolean, config: Config) {
+        pendingImageDisposable?.dispose()
+        pendingImageDisposable = null
+        this.config = config
+        if (isAnimated) {
+            prepareAnimatedImageView()
+            setAnimatedImage(file, config)
+        } else {
+            prepareNonAnimatedImageView()
+            setNonAnimatedImage(file, config)
         }
-        it.isVisible = false
+    }
+    // KMK <--
+
+    fun recycle() {
+        // KMK -->
+        pendingImageDisposable?.dispose()
+        pendingImageDisposable = null
+        // KMK <--
+        pageView?.let {
+            when (it) {
+                is SubsamplingScaleImageView -> it.recycle()
+                is AppCompatImageView -> it.dispose()
+            }
+            it.isVisible = false
+        }
     }
 
     /**
@@ -344,15 +380,16 @@ open class ReaderPageImageView @JvmOverloads constructor(
                 setImage(ImageSource.bitmap(data.bitmap))
                 isVisible = true
             }
-            is BufferedSource -> {
+            // KMK -->
+            is File -> {
                 if (!isWebtoon || alwaysDecodeLongStripWithSSIV) {
                     setHardwareConfig(ImageUtil.canUseHardwareBitmap(data))
-                    setImage(ImageSource.inputStream(data.inputStream()))
+                    setImage(ImageSource.uri(context, data.toUri()))
                     isVisible = true
                     return@apply
                 }
 
-                ImageRequest.Builder(context)
+                pendingImageDisposable = ImageRequest.Builder(context)
                     .data(data)
                     .memoryCachePolicy(CachePolicy.DISABLED)
                     .diskCachePolicy(CachePolicy.DISABLED)
@@ -375,6 +412,42 @@ open class ReaderPageImageView @JvmOverloads constructor(
                     .crossfade(false)
                     .build()
                     .let(context.imageLoader::enqueue)
+            }
+            // KMK <--
+            is BufferedSource -> {
+                if (!isWebtoon || alwaysDecodeLongStripWithSSIV) {
+                    setHardwareConfig(ImageUtil.canUseHardwareBitmap(data))
+                    setImage(ImageSource.inputStream(data.inputStream()))
+                    isVisible = true
+                    return@apply
+                }
+
+                // KMK -->
+                pendingImageDisposable =
+                    // KMK <--
+                    ImageRequest.Builder(context)
+                        .data(data)
+                        .memoryCachePolicy(CachePolicy.DISABLED)
+                        .diskCachePolicy(CachePolicy.DISABLED)
+                        .target(
+                            onSuccess = { result ->
+                                val image = result as BitmapImage
+                                setImage(ImageSource.bitmap(image.bitmap))
+                                isVisible = true
+                            },
+                        )
+                        .listener(
+                            onError = { _, result ->
+                                onImageLoadError(result.throwable)
+                            },
+                        )
+                        .size(ViewSizeResolver(this@ReaderPageImageView))
+                        .precision(Precision.INEXACT)
+                        .cropBorders(config.cropBorders)
+                        .customDecoder(true)
+                        .crossfade(false)
+                        .build()
+                        .let(context.imageLoader::enqueue)
             }
             else -> {
                 throw IllegalArgumentException("Not implemented for class ${data::class.simpleName}")
@@ -452,7 +525,9 @@ open class ReaderPageImageView @JvmOverloads constructor(
             .allowHardware(false) // Disable hardware bitmaps for GIFs
             // KMK <--
             .build()
-        context.imageLoader.enqueue(request)
+        // KMK -->
+        pendingImageDisposable = context.imageLoader.enqueue(request)
+        // KMK <--
     }
 
     private fun Int.getSystemScaledDuration(): Int {

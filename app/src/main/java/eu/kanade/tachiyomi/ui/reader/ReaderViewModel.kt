@@ -59,6 +59,7 @@ import exh.util.defaultReaderType
 import exh.util.mangaType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -100,6 +101,7 @@ import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.interactor.GetMergedMangaById
 import tachiyomi.domain.manga.interactor.GetMergedReferencesById
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.manga.model.MergedMangaReference
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.source.local.isLocal
 import uy.kohesive.injekt.Injekt
@@ -430,20 +432,15 @@ class ReaderViewModel @JvmOverloads constructor(
                     } else {
                         null
                     }
-                    val mergedReferences = if (source is MergedSource) {
-                        runBlocking {
-                            getMergedReferencesById.await(manga.id)
-                        }
+                    // KMK -->
+                    val (mergedReferences, mergedManga) = if (source is MergedSource) {
+                        val refsDeferred = async { getMergedReferencesById.await(manga.id) }
+                        val mangaDeferred = async { getMergedMangaById.await(manga.id).associateBy { it.id } }
+                        refsDeferred.await() to mangaDeferred.await()
                     } else {
-                        emptyList()
+                        emptyList<MergedMangaReference>() to null
                     }
-                    val mergedManga = if (source is MergedSource) {
-                        runBlocking {
-                            getMergedMangaById.await(manga.id)
-                        }.associateBy { it.id }
-                    } else {
-                        null
-                    }
+                    // KMK <--
                     val relativeTime = uiPreferences.relativeTime.get()
                     val autoScrollFreq = readerPreferences.autoscrollInterval.get()
                     // SY <--
@@ -1026,7 +1023,9 @@ class ReaderViewModel @JvmOverloads constructor(
      */
     fun setMangaReadingMode(readingMode: ReadingMode) {
         val manga = manga ?: return
-        runBlocking(Dispatchers.IO) {
+        // KMK -->
+        viewModelScope.launchIO {
+            // KMK <--
             setMangaViewerFlags.awaitSetReadingMode(manga.id, readingMode.flagValue.toLong())
             val currChapters = state.value.viewerChapters
             if (currChapters != null) {

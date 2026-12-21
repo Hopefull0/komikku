@@ -17,7 +17,6 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.work.Configuration
-import androidx.work.WorkManager
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
@@ -59,6 +58,7 @@ import eu.kanade.tachiyomi.data.sync.SyncDataJob
 import eu.kanade.tachiyomi.di.AppModule
 import eu.kanade.tachiyomi.di.PreferenceModule
 import eu.kanade.tachiyomi.di.SYPreferenceModule
+import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.ui.base.delegate.SecureActivityDelegate
 import eu.kanade.tachiyomi.util.CrashLogUtil
@@ -95,7 +95,6 @@ import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.storage.service.StorageManager
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.widget.WidgetManager
-import timber.log.Timber
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import uy.kohesive.injekt.injectLazy
@@ -103,7 +102,18 @@ import java.security.Security
 import java.text.SimpleDateFormat
 import java.util.Locale
 
-class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factory {
+class App :
+    Application(),
+    DefaultLifecycleObserver,
+    SingletonImageLoader.Factory,
+    // KMK -->
+    Configuration.Provider {
+    // KMK <--
+
+    // KMK -->
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder().build()
+    // KMK <--
 
     private val basePreferences: BasePreferences by injectLazy()
     private val privacyPreferences: PrivacyPreferences by injectLazy()
@@ -127,10 +137,6 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
             isPreviewBuildType,
             BuildConfig.COMMIT_COUNT,
         )
-
-        // KMK -->
-        if (isDebugBuildType) Timber.plant(Timber.DebugTree())
-        // KMK <--
 
         GlobalExceptionHandler.initialize(applicationContext, CrashActivity::class.java)
 
@@ -236,16 +242,13 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         // Updates widget update
         WidgetManager(Injekt.get(), Injekt.get()).apply { init(scope) }
 
-        if (!WorkManager.isInitialized()) {
-            WorkManager.initialize(this, Configuration.Builder().build())
-        }
+        // KMK -->
         val syncPreferences: SyncPreferences = Injekt.get()
         val syncTriggerOpt = syncPreferences.getSyncTriggerOptions()
         if (syncPreferences.isSyncEnabled() && syncTriggerOpt.syncOnAppStart) {
             SyncDataJob.startNow(this@App)
         }
 
-        // KMK -->
         isChromiumSpoofEnabled = true
         // KMK <--
 
@@ -307,7 +310,16 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
 
             memoryCache(
                 MemoryCache.Builder()
-                    .maxSizePercent(context)
+                    // KMK -->
+                    .maxSizePercent(
+                        context = context,
+                        percent = if (DeviceUtil.isLowRamDevice(this@App)) {
+                            LOW_RAM_COIL_MEMORY_CACHE_PERCENT
+                        } else {
+                            COIL_MEMORY_CACHE_PERCENT
+                        },
+                    )
+                    // KMK <--
                     .build(),
             )
 
@@ -330,9 +342,13 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
     // KMK -->
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= TRIM_MEMORY_UI_HIDDEN) {
+        if (level >= TRIM_MEMORY_UI_HIDDEN || level == TRIM_MEMORY_RUNNING_LOW) {
             imageLoaderRef?.memoryCache?.clear()
             DiscordRPCService.clearThumbnailCache()
+            runCatching { Injekt.get<ExtensionManager>().clearIconCache() }
+            if (level >= TRIM_MEMORY_UI_HIDDEN) {
+                runCatching { Injekt.get<NetworkHelper>().evictIdleConnections() }
+            }
         }
     }
     // KMK <--
@@ -383,7 +399,17 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
 
     private fun setupNotificationChannels() {
         try {
+            // KMK -->
+            val preferenceStore = Injekt.get<PreferenceStore>()
+            val channelStampPref = preferenceStore.getString(
+                Preference.appStateKey("notification_channels_stamp"),
+                "",
+            )
+            val currentStamp = "${BuildConfig.VERSION_CODE}:${Locale.getDefault().toLanguageTag()}"
+            if (channelStampPref.get() == currentStamp) return
             Notifications.createChannels(this)
+            channelStampPref.set(currentStamp)
+            // KMK <--
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Failed to modify notification channels" }
         }
@@ -484,6 +510,8 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
     companion object {
         private const val MIN_COIL_DISK_CACHE_BYTES = 10L * 1024 * 1024 // 10 MiB
         private const val MAX_COIL_DISK_CACHE_BYTES = 256L * 1024 * 1024 // 256 MiB
+        private const val COIL_MEMORY_CACHE_PERCENT = 0.15
+        private const val LOW_RAM_COIL_MEMORY_CACHE_PERCENT = 0.12
 
         private const val CHROMIUM_BUILD_INFO = "org.chromium.base.BuildInfo"
         private const val CHROMIUM_APK_INFO = "org.chromium.base.ApkInfo"

@@ -10,7 +10,6 @@ import eu.kanade.tachiyomi.data.connections.ConnectionsService
 import exh.log.xLogE
 import kotlinx.serialization.json.Json
 import tachiyomi.i18n.kmk.KMR
-import timber.log.Timber
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
@@ -50,7 +49,9 @@ class Discord(id: Long) : ConnectionsService(id) {
                 emptyList()
             }
         } catch (e: Exception) {
-            Timber.e(e, "Failed to parse Discord accounts")
+            // KMK -->
+            xLogE("Failed to parse Discord accounts", e)
+            // KMK <--
             emptyList()
         }
     }

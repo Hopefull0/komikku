@@ -5,6 +5,7 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.util.lang.compareToCaseInsensitiveNaturalOrder
 import tachiyomi.core.common.util.system.ImageUtil
+import java.io.File
 
 /**
  * Loader used to load a chapter from a directory given on [file].
@@ -19,7 +20,13 @@ internal class DirectoryPageLoader(val file: UniFile) : PageLoader() {
             ?.sortedWith { f1, f2 -> f1.name.orEmpty().compareToCaseInsensitiveNaturalOrder(f2.name.orEmpty()) }
             ?.mapIndexed { i, file ->
                 val streamFn = { file.openInputStream() }
+                // KMK -->
+                val localFile = file.uri.takeIf { it.scheme == "file" }?.path?.let(::File)?.takeIf { it.isFile }
+                // KMK <--
                 ReaderPage(i).apply {
+                    // KMK -->
+                    imageFile = localFile
+                    // KMK <--
                     stream = streamFn
                     status = Page.State.Ready
                 }

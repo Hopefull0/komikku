@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.extension
 
 import android.content.Context
 import android.graphics.drawable.Drawable
+import android.util.LruCache
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import eu.kanade.domain.extension.interactor.TrustExtension
@@ -27,6 +28,7 @@ import exh.source.EXHENTAI_EXT_SOURCES
 import exh.source.ExhPreferences
 import exh.source.MERGED_SOURCE_ID
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,6 +38,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import logcat.LogPriority
 import mihon.domain.extension.model.ChangedExtensionStore
 import mihon.domain.extension.model.label
@@ -77,7 +80,9 @@ class ExtensionManager(
      */
     private val installer by lazy { ExtensionInstaller(context) }
 
-    private val iconMap = mutableMapOf<String, Drawable>()
+    // KMK -->
+    private val iconMap = LruCache<String, Drawable>(MAX_CACHED_EXTENSION_ICONS)
+    // KMK <--
 
     private val installedExtensionMapFlow = MutableStateFlow(emptyMap<String, Extension.Installed>())
     val installedExtensionsFlow = installedExtensionMapFlow.mapExtensions(scope)
@@ -93,9 +98,19 @@ class ExtensionManager(
     val untrustedExtensionsFlow = untrustedExtensionMapFlow.mapExtensions(scope)
 
     init {
-        initExtensions()
+        // KMK -->
+        scope.launch(Dispatchers.IO) {
+            initExtensions()
+        }
+        // KMK <--
         ExtensionInstallReceiver(InstallationListener()).register(context)
     }
+
+    // KMK -->
+    fun clearIconCache() {
+        iconMap.evictAll()
+    }
+    // KMK <--
 
     private var subLanguagesEnabledOnFirstRun = preferences.enabledLanguages.isSet()
 
@@ -118,10 +133,12 @@ class ExtensionManager(
     fun getAppIconForSource(sourceId: Long): Drawable? {
         val pkgName = getExtensionPackage(sourceId)
         if (pkgName != null) {
-            return iconMap[pkgName] ?: iconMap.getOrPut(pkgName) {
-                ExtensionLoader.getExtensionPackageInfoFromPkgName(context, pkgName)!!.applicationInfo!!
-                    .loadIcon(context.packageManager)
-            }
+            // KMK -->
+            return iconMap.get(pkgName) ?: ExtensionLoader.getExtensionPackageInfoFromPkgName(context, pkgName)!!
+                .applicationInfo!!
+                .loadIcon(context.packageManager)
+                .also { iconMap.put(pkgName, it) }
+            // KMK <--
         }
 
         // SY -->
@@ -506,3 +523,7 @@ class ExtensionManager(
         return map { it.values.toList() }.stateIn(scope, SharingStarted.Lazily, value.values.toList())
     }
 }
+
+// KMK -->
+private const val MAX_CACHED_EXTENSION_ICONS = 32
+// KMK <--

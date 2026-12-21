@@ -312,7 +312,11 @@ internal class HttpPageLoader(
                 chapterCache.putImageToCache(imageUrl, imageResponse)
             }
 
-            page.stream = { chapterCache.getImageFile(imageUrl).inputStream() }
+            // KMK -->
+            val imageFile = chapterCache.getImageFile(imageUrl)
+            page.imageFile = imageFile
+            page.stream = { imageFile.inputStream() }
+            // KMK <--
             page.status = Page.State.Ready
         } catch (e: Throwable) {
             page.status = Page.State.Error(e)

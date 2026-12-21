@@ -35,33 +35,51 @@ class ChapterCache(
     private val context: Context,
     private val json: Json,
     // SY -->
-    readerPreferences: ReaderPreferences,
+    /* KMK --> */
+    private val /* KMK <-- */readerPreferences: ReaderPreferences,
     // SY <--
 ) {
 
     // --> EH
-    private val scope = CoroutineScope(Job() + Dispatchers.Main)
+    // KMK -->
+    private val scope = CoroutineScope(Job() + Dispatchers.IO)
+    private val cacheLock = Any()
 
-    /** Cache class used for cache management.  */
-    private var diskCache = setupDiskCache(readerPreferences.cacheSize.get().toLong())
+    /** Cache class used for cache management. */
+    @Volatile
+    private var diskCacheInstance: DiskLruCache? = null
+
+    private val diskCache: DiskLruCache
+        get() = diskCacheInstance ?: synchronized(cacheLock) {
+            diskCacheInstance ?: setupDiskCache(readerPreferences.cacheSize.get().toLong()).also {
+                diskCacheInstance = it
+            }
+        }
 
     init {
         readerPreferences.cacheSize.changes()
             .drop(1)
             .onEach {
-                // Save old cache for destruction later
-                val oldCache = diskCache
-                diskCache = setupDiskCache(it.toLong())
-                oldCache.close()
+                synchronized(cacheLock) {
+                    val oldCache = diskCacheInstance
+                    if (oldCache != null) {
+                        diskCacheInstance = setupDiskCache(it.toLong())
+                        oldCache.close()
+                    }
+                }
             }
             .launchIn(scope)
     }
+    // KMK <--
     // <-- EH
 
     /**
      * Returns directory of cache.
      */
-    private val cacheDir: File = diskCache.directory
+    // KMK -->
+    private val cacheDir: File
+        get() = File(context.cacheDir, "chapter_disk_cache")
+    // KMK <--
 
     /**
      * Returns real size of directory.
@@ -127,8 +145,9 @@ class ChapterCache(
                 it.flush()
             }
 
-            diskCache.flush()
+            // KMK -->
             editor.commit()
+            // KMK <--
             editor.abortUnlessCommitted()
         } catch (e: Exception) {
             logcat(LogPriority.WARN, e) { "Failed to put page list to cache" }
@@ -184,8 +203,9 @@ class ChapterCache(
             // Get OutputStream and write image with Okio.
             response.body.source().saveTo(editor.newOutputStream(0))
 
-            diskCache.flush()
+            // KMK -->
             editor.commit()
+            // KMK <--
         } finally {
             response.body.close()
             editor?.abortUnlessCommitted()

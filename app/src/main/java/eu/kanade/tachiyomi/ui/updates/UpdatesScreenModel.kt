@@ -126,19 +126,8 @@ class UpdatesScreenModel(
                     mutableState.update { state ->
                         state.copy(
                             isLoading = false,
-                            items = updateItems
-                                // KMK -->
-                                .groupBy { it.update.dateFetch.toLocalDate() }
-                                .flatMap { (_, mangas) ->
-                                    mangas.groupBy { it.update.mangaId }
-                                        .values
-                                        .flatMap { mangaChapters ->
-                                            val (unread, read) = mangaChapters.partition { !it.update.read }
-                                            unread.sortedBy { it.update.dateFetch } +
-                                                read.sortedByDescending { it.update.dateFetch }
-                                        }
-                                }
-                                .toPersistentList(),
+                            // KMK -->
+                            items = updateItems.groupAndSortUpdates(),
                             // KMK <--
                         )
                     }
@@ -666,6 +655,37 @@ data class UpdatesItem(
 }
 
 // KMK -->
+private fun List<UpdatesItem>.groupAndSortUpdates(): PersistentList<UpdatesItem> {
+    if (isEmpty()) return persistentListOf()
+    val byDate = LinkedHashMap<Long, LinkedHashMap<Long, ArrayList<UpdatesItem>>>()
+    for (item in this) {
+        val day = item.update.dateFetch.toLocalDate().toEpochDay()
+        val byManga = byDate.getOrPut(day) { LinkedHashMap() }
+        byManga.getOrPut(item.update.mangaId) { ArrayList(2) }.add(item)
+    }
+    val result = ArrayList<UpdatesItem>(size)
+    val unread = ArrayList<UpdatesItem>()
+    val read = ArrayList<UpdatesItem>()
+    for (byManga in byDate.values) {
+        for (mangaChapters in byManga.values) {
+            if (mangaChapters.size == 1) {
+                result.add(mangaChapters[0])
+                continue
+            }
+            unread.clear()
+            read.clear()
+            for (chapter in mangaChapters) {
+                if (!chapter.update.read) unread.add(chapter) else read.add(chapter)
+            }
+            if (unread.size > 1) unread.sortBy { it.update.dateFetch }
+            if (read.size > 1) read.sortByDescending { it.update.dateFetch }
+            result.addAll(unread)
+            result.addAll(read)
+        }
+    }
+    return result.toPersistentList()
+}
+
 /** String to identify which manga's update on which day it is collapsing */
 fun UpdatesWithRelations.groupByDateAndManga() = "${dateFetch.toLocalDate().toEpochDay()}-$mangaId"
 // KMK <--

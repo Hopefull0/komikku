@@ -2,7 +2,6 @@ package exh.debug
 
 import android.util.Log
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -59,16 +58,16 @@ import kotlinx.coroutines.withContext
 import tachiyomi.presentation.core.components.ScrollbarLazyColumn
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.components.material.topSmallPaddingValues
-import tachiyomi.presentation.core.screens.LoadingScreen
 import tachiyomi.presentation.core.util.plus
 import java.util.Locale
-import kotlin.reflect.KFunction
-import kotlin.reflect.KVisibility
-import kotlin.reflect.full.declaredFunctions
 
 class SettingsDebugScreen : Screen() {
 
     data class DebugToggle(val name: String, val pref: PreferenceMutableState<Boolean>, val default: Boolean)
+
+    // KMK -->
+    data class DebugAction(val name: String, val action: () -> Any?)
+    // KMK <--
 
     @Composable
     override fun Content() {
@@ -78,18 +77,49 @@ class SettingsDebugScreen : Screen() {
         // DisposableEffect(Unit) {
         //     onDispose { navigator.pop() }
         // }
-        // KMK <--
-        val functions by produceState<ImmutableList<Pair<KFunction<*>, String>>?>(initialValue = null) {
-            value = withContext(Dispatchers.Default) {
-                DebugFunctions::class.declaredFunctions.filter {
-                    it.visibility == KVisibility.PUBLIC
-                }.map {
-                    it to it.name.replace("(.)(\\p{Upper})".toRegex(), "$1 $2")
+        val functions = remember {
+            listOf(
+                "forceUpgradeMigration" to DebugFunctions::forceUpgradeMigration,
+                "forceSetupJobs" to DebugFunctions::forceSetupJobs,
+                "resetAgedFlagInExhManga" to DebugFunctions::resetAgedFlagInExhManga,
+                "getDelegatedSourceList" to DebugFunctions::getDelegatedSourceList,
+                "resetEHGalleriesForUpdater" to DebugFunctions::resetEHGalleriesForUpdater,
+                "getEHMangaListWithAgedFlagInfo" to DebugFunctions::getEHMangaListWithAgedFlagInfo,
+                "countAgedFlagInExhManga" to DebugFunctions::countAgedFlagInExhManga,
+                "addAllMangaInDatabaseToLibrary" to DebugFunctions::addAllMangaInDatabaseToLibrary,
+                "countMangaInDatabaseInLibrary" to DebugFunctions::countMangaInDatabaseInLibrary,
+                "countMangaInDatabaseNotInLibrary" to DebugFunctions::countMangaInDatabaseNotInLibrary,
+                "countMangaInDatabase" to DebugFunctions::countMangaInDatabase,
+                "countMetadataInDatabase" to DebugFunctions::countMetadataInDatabase,
+                "countMangaInLibraryWithMissingMetadata" to DebugFunctions::countMangaInLibraryWithMissingMetadata,
+                "clearSavedSearches" to DebugFunctions::clearSavedSearches,
+                "listAllSources" to DebugFunctions::listAllSources,
+                "listAllSourcesClassName" to DebugFunctions::listAllSourcesClassName,
+                "listVisibleSources" to DebugFunctions::listVisibleSources,
+                "listAllHttpSources" to DebugFunctions::listAllHttpSources,
+                "listVisibleHttpSources" to DebugFunctions::listVisibleHttpSources,
+                "convertAllEhentaiGalleriesToExhentai" to DebugFunctions::convertAllEhentaiGalleriesToExhentai,
+                "convertAllExhentaiGalleriesToEhentai" to DebugFunctions::convertAllExhentaiGalleriesToEhentai,
+                "testLaunchEhentaiBackgroundUpdater" to DebugFunctions::testLaunchEhentaiBackgroundUpdater,
+                "rescheduleEhentaiBackgroundUpdater" to DebugFunctions::rescheduleEhentaiBackgroundUpdater,
+                "listScheduledJobs" to DebugFunctions::listScheduledJobs,
+                "cancelAllScheduledJobs" to DebugFunctions::cancelAllScheduledJobs,
+                "fixReaderViewerBackupBug" to DebugFunctions::fixReaderViewerBackupBug,
+                "resetReaderViewerForAllManga" to DebugFunctions::resetReaderViewerForAllManga,
+                "migrateLangNhentaiToMultiLangSource" to DebugFunctions::migrateLangNhentaiToMultiLangSource,
+                "exportProtobufScheme" to DebugFunctions::exportProtobufScheme,
+                "killSyncJobs" to DebugFunctions::killSyncJobs,
+                "killLibraryJobs" to DebugFunctions::killLibraryJobs,
+            ).map { (rawName, fn) ->
+                DebugAction(
+                    name = rawName.replace("(.)(\\p{Upper})".toRegex(), "$1 $2")
                         .lowercase(Locale.getDefault())
-                        .capitalize(Locale.getDefault())
-                }.toImmutableList()
-            }
+                        .capitalize(Locale.getDefault()),
+                    action = fn,
+                )
+            }.toImmutableList()
         }
+        // KMK <--
         val toggles by produceState(initialValue = persistentListOf()) {
             value = withContext(Dispatchers.Default) {
                 DebugToggles.entries.map { DebugToggle(it.name, it.asPref(scope), it.default) }.toImmutableList()
@@ -103,19 +133,18 @@ class SettingsDebugScreen : Screen() {
                 )
             },
         ) { paddingValues ->
-            Crossfade(functions == null, label = "debug_functions") {
-                when (it) {
-                    true -> LoadingScreen()
-                    false -> FunctionList(paddingValues, functions ?: persistentListOf(), toggles, scope)
-                }
-            }
+            // KMK -->
+            FunctionList(paddingValues, functions, toggles, scope)
+            // KMK <--
         }
     }
 
     @Composable
     fun FunctionList(
         paddingValues: PaddingValues,
-        functions: ImmutableList<Pair<KFunction<*>, String>>,
+        // KMK -->
+        functions: ImmutableList<DebugAction>,
+        // KMK <--
         toggles: ImmutableList<DebugToggle>,
         scope: CoroutineScope,
     ) {
@@ -136,14 +165,15 @@ class SettingsDebugScreen : Screen() {
                         modifier = Modifier.padding(16.dp),
                     )
                 }
-                items(functions) { (func, name) ->
+                // KMK -->
+                items(functions) { (name, func) ->
                     TextPreferenceWidget(
                         title = name,
                         onPreferenceClick = {
                             scope.launch(Dispatchers.Default) {
                                 val text = try {
                                     running = true
-                                    "Function returned result:\n\n${func.call(DebugFunctions)}"
+                                    "Function returned result:\n\n${func()}"
                                 } catch (e: Exception) {
                                     "Function threw exception:\n\n${Log.getStackTraceString(e)}"
                                 } finally {
@@ -154,6 +184,7 @@ class SettingsDebugScreen : Screen() {
                         },
                     )
                 }
+                // KMK <--
                 item {
                     HorizontalDivider()
                 }

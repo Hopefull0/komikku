@@ -101,7 +101,7 @@ class TachiyomiImageDecoder(
                 return TachiyomiImageDecoder(result.source, options)
             }
             val source = result.source.source()
-            val type = source.peek().inputStream().buffered().use { stream ->
+            val type = source.peek().inputStream().use { stream ->
                 ImageUtil.findImageType(stream)
             }
             return when (type) {

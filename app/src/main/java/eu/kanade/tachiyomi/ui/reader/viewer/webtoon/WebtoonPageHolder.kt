@@ -192,27 +192,41 @@ class WebtoonPageHolder(
         progressIndicator.setProgress(0)
 
         val streamFn = page?.stream ?: return
+        // KMK -->
+        val imageFile = page?.imageFile?.takeIf {
+            !viewer.config.dualPageRotateToFit && !viewer.config.dualPageSplit && it.isFile
+        }
+        // KMK <--
 
         try {
-            val (source, isAnimated) = withIOContext {
-                val source = streamFn().use { process(Buffer().readFrom(it)) }
-                val isAnimated = ImageUtil.isAnimatedAndSupported(source)
-                Pair(source, isAnimated)
+            // KMK -->
+            val config = ReaderPageImageView.Config(
+                zoomDuration = viewer.config.doubleTapAnimDuration,
+                minimumScaleType = SubsamplingScaleImageView.SCALE_TYPE_FIT_WIDTH,
+                cropBorders =
+                (viewer.config.imageCropBorders && viewer.isContinuous) ||
+                    (viewer.config.continuousCropBorders && !viewer.isContinuous),
+            )
+            if (imageFile != null) {
+                val isAnimated = withIOContext {
+                    ImageUtil.isAnimatedAndSupported(imageFile)
+                }
+                withUIContext {
+                    frame.setImage(imageFile, isAnimated, config)
+                    removeErrorLayout()
+                }
+            } else {
+                val (source, isAnimated) = withIOContext {
+                    val source = streamFn().use { process(Buffer().readFrom(it)) }
+                    val isAnimated = ImageUtil.isAnimatedAndSupported(source)
+                    Pair(source, isAnimated)
+                }
+                withUIContext {
+                    frame.setImage(source, isAnimated, config)
+                    removeErrorLayout()
+                }
             }
-            withUIContext {
-                frame.setImage(
-                    source,
-                    isAnimated,
-                    ReaderPageImageView.Config(
-                        zoomDuration = viewer.config.doubleTapAnimDuration,
-                        minimumScaleType = SubsamplingScaleImageView.SCALE_TYPE_FIT_WIDTH,
-                        cropBorders =
-                        (viewer.config.imageCropBorders && viewer.isContinuous) ||
-                            (viewer.config.continuousCropBorders && !viewer.isContinuous),
-                    ),
-                )
-                removeErrorLayout()
-            }
+            // KMK <--
         } catch (e: Throwable) {
             logcat(LogPriority.ERROR, e)
             withUIContext {

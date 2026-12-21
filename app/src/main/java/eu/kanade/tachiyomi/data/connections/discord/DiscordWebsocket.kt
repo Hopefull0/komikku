@@ -22,12 +22,13 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
+import logcat.LogPriority
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
-import timber.log.Timber
+import tachiyomi.core.common.util.system.logcat
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.CoroutineContext
 
@@ -47,8 +48,6 @@ open class DiscordWebSocketImpl(
     }
 
     companion object {
-        private const val TAG = "DiscordWebSocket"
-
         private val client = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(10, TimeUnit.SECONDS)
@@ -88,7 +87,9 @@ open class DiscordWebSocketImpl(
 
     @Suppress("MagicNumber")
     override fun close() {
-        Timber.tag(TAG).i("Closing Discord WebSocket, sending offline status")
+        // KMK -->
+        logcat(LogPriority.INFO) { "Closing Discord WebSocket, sending offline status" }
+        // KMK <--
         webSocket?.send(
             json.encodeToString(
                 Presence.Response(
@@ -108,19 +109,27 @@ open class DiscordWebSocketImpl(
             withTimeout(30_000) {
                 connectionState.filter { it }.first()
             }
-            Timber.tag(TAG).i("Sending ${OpCode.PRESENCE_UPDATE}")
+            // KMK -->
+            logcat(LogPriority.INFO) { "Sending ${OpCode.PRESENCE_UPDATE}" }
+            // KMK <--
             val response = Presence.Response(
                 op = OpCode.PRESENCE_UPDATE.value.toLong(),
                 d = presence,
             )
             val message = json.encodeToString(response)
-            Timber.tag(TAG).d("Sending message: $message")
+            // KMK -->
+            logcat(LogPriority.DEBUG) { "Sending message: $message" }
+            // KMK <--
             val rtn = webSocket?.send(message)
             if (rtn != true) xLogE("Failed to send ${OpCode.PRESENCE_UPDATE}")
         } catch (e: TimeoutCancellationException) {
-            Timber.tag(TAG).e("Timeout waiting for Discord connection - skipping activity update: ${e.message}")
+            // KMK -->
+            logcat(LogPriority.ERROR) {
+                "Timeout waiting for Discord connection - skipping activity update: ${e.message}"
+            }
         } catch (e: Exception) {
-            Timber.tag(TAG).e("Error sending Discord activity: ${e.message}")
+            logcat(LogPriority.ERROR) { "Error sending Discord activity: ${e.message}" }
+            // KMK <--
         }
     }
 
@@ -142,7 +151,9 @@ open class DiscordWebSocketImpl(
 
         @Suppress("MagicNumber")
         override fun onMessage(webSocket: WebSocket, text: String) {
-            Timber.tag(TAG).d("Message received : $text")
+            // KMK -->
+            logcat(LogPriority.DEBUG) { "Message received : $text" }
+            // KMK <--
 
             val map = json.decodeFromString<Res>(text)
             seq = map.s
@@ -170,14 +181,18 @@ open class DiscordWebSocketImpl(
 
         @Suppress("MagicNumber")
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-            Timber.tag(TAG).i("Server Closed : $code $reason")
+            // KMK -->
+            logcat(LogPriority.INFO) { "Server Closed : $code $reason" }
+            // KMK <--
             if (code == 4000) {
                 scope.cancel()
             }
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-            Timber.tag(TAG).e("Failure : ${t.message}")
+            // KMK -->
+            logcat(LogPriority.ERROR) { "Failure : ${t.message}" }
+            // KMK <--
             if (t.message != "Interrupt") {
                 this@DiscordWebSocketImpl.webSocket = client.newWebSocket(request, Listener())
             }

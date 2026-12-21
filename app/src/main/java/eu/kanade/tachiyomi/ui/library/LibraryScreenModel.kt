@@ -83,7 +83,6 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
-import kotlinx.coroutines.runBlocking
 import mihon.core.common.utils.mutate
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.preference.CheckboxState
@@ -276,6 +275,7 @@ class LibraryScreenModel(
                             groupType
                         },
                         showHiddenCategories,
+                        data.tracksMap,
                         // KMK <--
                     )
                     .applySort(
@@ -555,6 +555,7 @@ class LibraryScreenModel(
         // KMK -->
         groupType: Int,
         showHiddenCategories: Boolean,
+        tracksMap: Map</* Manga */ Long, List<Track>>,
         // KMK <--
     ): Map<Category, List</* LibraryItem */ Long>> {
         // KMK -->
@@ -606,6 +607,7 @@ class LibraryScreenModel(
             else -> {
                 return getGroupedMangaItems(
                     groupType = groupType,
+                    tracksMap = tracksMap,
                 )
             }
         }
@@ -1582,15 +1584,17 @@ class LibraryScreenModel(
     // SY -->
     private fun List<LibraryItem>.getGroupedMangaItems(
         groupType: Int,
+        // KMK -->
+        tracksMap: Map</* Manga */ Long, List<Track>>,
+        // KMK <--
     ): Map<Category, List</* LibraryItem */ Long>> {
         val context = preferences.context
         return when (groupType) {
             LibraryGroup.BY_TRACK_STATUS -> {
-                val tracks = runBlocking { getTracks.await() }.groupBy { it.mangaId }
                 // KMK -->
                 val groupCache = mutableMapOf</* Track.status */ Int, MutableList</* LibraryItem */ Long>>()
                 forEach { item ->
-                    val statuses = tracks[item.libraryManga.manga.id]?.fastMapNotNull { track ->
+                    val statuses = tracksMap[item.libraryManga.manga.id]?.fastMapNotNull { track ->
                         TrackStatus.parseTrackerStatus(trackerManager, track.trackerId, track.status)
                     }
                         ?.takeIf { it.isNotEmpty() }

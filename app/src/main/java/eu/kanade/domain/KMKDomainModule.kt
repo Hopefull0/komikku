@@ -10,7 +10,6 @@ import tachiyomi.domain.libraryUpdateError.interactor.GetLibraryUpdateErrors
 import tachiyomi.domain.libraryUpdateError.interactor.InsertLibraryUpdateErrors
 import tachiyomi.domain.libraryUpdateError.repository.LibraryUpdateErrorRepository
 import tachiyomi.domain.libraryUpdateError.repository.LibraryUpdateErrorWithRelationsRepository
-import tachiyomi.domain.libraryUpdateErrorMessage.interactor.DeleteLibraryUpdateErrorMessages
 import tachiyomi.domain.libraryUpdateErrorMessage.interactor.GetLibraryUpdateErrorMessages
 import tachiyomi.domain.libraryUpdateErrorMessage.interactor.InsertLibraryUpdateErrorMessages
 import tachiyomi.domain.libraryUpdateErrorMessage.repository.LibraryUpdateErrorMessageRepository
@@ -31,7 +30,6 @@ class KMKDomainModule : InjektModule {
 
         addSingletonFactory<LibraryUpdateErrorMessageRepository> { LibraryUpdateErrorMessageRepositoryImpl(get()) }
         addFactory { GetLibraryUpdateErrorMessages(get()) }
-        addFactory { DeleteLibraryUpdateErrorMessages(get()) }
         addFactory { InsertLibraryUpdateErrorMessages(get()) }
 
         addSingletonFactory<LibraryUpdateErrorRepository> { LibraryUpdateErrorRepositoryImpl(get()) }

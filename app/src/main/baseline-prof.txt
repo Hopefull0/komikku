@@ -11257,15 +11257,6 @@ PLandroidx/work/WorkManager;->closeQuietly(Ljava/io/BufferedReader;)V
 PLandroidx/work/WorkManager;->getInfo()Landroidx/compose/ui/graphics/vector/ImageVector;
 HSPLandroidx/work/WorkManager;->updateChangedFlags(I)I
 HPLandroidx/work/WorkManager;->updateChangedFlags(I)I
-Landroidx/work/WorkManagerInitializer;
-HSPLandroidx/work/WorkManagerInitializer;-><clinit>()V
-PLandroidx/work/WorkManagerInitializer;-><clinit>()V
-HSPLandroidx/work/WorkManagerInitializer;-><init>()V
-PLandroidx/work/WorkManagerInitializer;-><init>()V
-HSPLandroidx/work/WorkManagerInitializer;->create(Landroid/content/Context;)Ljava/lang/Object;
-PLandroidx/work/WorkManagerInitializer;->create(Landroid/content/Context;)Ljava/lang/Object;
-HSPLandroidx/work/WorkManagerInitializer;->dependencies()Ljava/util/List;
-PLandroidx/work/WorkManagerInitializer;->dependencies()Ljava/util/List;
 Landroidx/work/WorkQuery;
 HSPLandroidx/work/WorkQuery;-><init>(Landroidx/room/RoomDatabase;)V
 PLandroidx/work/WorkQuery;-><init>(Landroidx/room/RoomDatabase;)V

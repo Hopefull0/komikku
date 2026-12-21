@@ -15,6 +15,7 @@ import eu.kanade.tachiyomi.source.SourceFactory
 import eu.kanade.tachiyomi.util.lang.Hash
 import eu.kanade.tachiyomi.util.storage.copyAndSetReadOnlyTo
 import eu.kanade.tachiyomi.util.system.ChildFirstPathClassLoader
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
@@ -154,12 +155,14 @@ internal object ExtensionLoader {
             pkgManager.getInstalledPackages(PACKAGE_FLAGS)
         }
 
+        // KMK -->
         val sharedExtPkgs = installedPkgs
             .asSequence()
             .filter { isPackageAnExtension(it) }
             .map { ExtensionInfo(packageInfo = it, isShared = true) }
+            .toList()
 
-        val privateExtPkgs = getPrivateExtensionDir(context)
+        val privateExtPkgsByName = getPrivateExtensionDir(context)
             .listFiles()
             ?.asSequence()
             ?.filter { it.isFile && it.extension == PRIVATE_EXTENSION_EXTENSION }
@@ -175,40 +178,52 @@ internal object ExtensionLoader {
             }
             ?.filter { isPackageAnExtension(it) }
             ?.map { ExtensionInfo(packageInfo = it, isShared = false) }
-            ?: emptySequence()
+            ?.associateBy { it.packageInfo.packageName }
+            .orEmpty()
 
-        val extPkgs = (sharedExtPkgs + privateExtPkgs)
-            // Remove duplicates. Shared takes priority than private by default
-            .distinctBy { it.packageInfo.packageName }
-            // Compare version number
-            .mapNotNull { sharedPkg ->
-                val privatePkg = privateExtPkgs
-                    .singleOrNull { it.packageInfo.packageName == sharedPkg.packageInfo.packageName }
-                selectExtensionPackage(sharedPkg, privatePkg)
-            }
-            .toList()
+        val extPkgs = selectExtensionPackages(sharedExtPkgs, privateExtPkgsByName)
+        // KMK <--
 
         if (extPkgs.isEmpty()) return emptyList()
 
         // Load each extension concurrently and wait for completion
-        return runBlocking {
-            // KMK -->
+        // KMK -->
+        val loaderDispatcher = Dispatchers.IO.limitedParallelism(4)
+        return runBlocking(loaderDispatcher) {
             val extStores = getExtensionStores.get()
-            // KMK <--
             val deferred = extPkgs.map {
-                async {
+                async(loaderDispatcher) {
                     loadExtension(
                         context,
                         it,
-                        // KMK -->
                         extStores,
-                        // KMK <--
                     )
                 }
             }
             deferred.awaitAll()
         }
+        // KMK <--
     }
+
+    // KMK -->
+    internal fun selectExtensionPackages(
+        sharedExtPkgs: List<ExtensionInfo>,
+        privateExtPkgsByName: Map<String, ExtensionInfo>,
+    ): List<ExtensionInfo> {
+        val seen = HashSet<String>(sharedExtPkgs.size + privateExtPkgsByName.size)
+        val result = ArrayList<ExtensionInfo>(sharedExtPkgs.size + privateExtPkgsByName.size)
+        for (sharedPkg in sharedExtPkgs) {
+            val pkgName = sharedPkg.packageInfo.packageName
+            if (!seen.add(pkgName)) continue
+            selectExtensionPackage(sharedPkg, privateExtPkgsByName[pkgName])?.let(result::add)
+        }
+        for ((pkgName, privatePkg) in privateExtPkgsByName) {
+            if (!seen.add(pkgName)) continue
+            selectExtensionPackage(privatePkg, privatePkg)?.let(result::add)
+        }
+        return result
+    }
+    // KMK <--
 
     /**
      * Attempts to load an extension from the given package name. It checks if the extension
@@ -457,7 +472,9 @@ internal object ExtensionLoader {
         }
     }
 
-    private data class ExtensionInfo(
+    // KMK -->
+    internal data class ExtensionInfo(
+        // KMK <--
         val packageInfo: PackageInfo,
         val isShared: Boolean,
     )

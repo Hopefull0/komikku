@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.data.connections.discord
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import logcat.LogPriority
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
@@ -11,7 +12,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okio.IOException
-import timber.log.Timber
+import tachiyomi.core.common.util.system.logcat
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.coroutines.suspendCoroutine
@@ -22,10 +23,6 @@ class RPCExternalAsset(
     private val client: OkHttpClient,
     private val json: Json,
 ) {
-    companion object {
-        private const val TAG = "RPCExternalAsset"
-    }
-
     @Serializable
     data class ExternalAsset(
         val url: String? = null,
@@ -43,17 +40,23 @@ class RPCExternalAsset(
             val res = client.newCall(request).await()
             if (res.code == 429) {
                 // Rate limit hit
-                Timber.tag(TAG).e("Discord API rate limit reached: ${res.body.string()}")
+                // KMK -->
+                logcat(LogPriority.ERROR) { "Discord API rate limit reached: ${res.body.string()}" }
+                // KMK <--
                 return null
             }
             if (!res.isSuccessful) {
-                Timber.tag(TAG).e("Discord API error: HTTP ${res.code} - ${res.body.string()}")
+                // KMK -->
+                logcat(LogPriority.ERROR) { "Discord API error: HTTP ${res.code} - ${res.body.string()}" }
+                // KMK <--
                 return null
             }
             json.decodeFromString<List<ExternalAsset>>(res.body.string())
                 .firstOrNull()?.externalAssetPath?.let { "mp:$it" }
         } catch (e: Exception) {
-            Timber.tag(TAG).e("Exception while fetching Discord external asset: ${e.message}")
+            // KMK -->
+            logcat(LogPriority.ERROR) { "Exception while fetching Discord external asset: ${e.message}" }
+            // KMK <--
             null
         }
     }

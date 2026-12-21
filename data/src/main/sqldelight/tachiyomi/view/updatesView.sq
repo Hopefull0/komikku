@@ -45,25 +45,25 @@ SELECT
     chapters.date_fetch AS datefetch,
     excluded_scanlators.scanlator AS excludedScanlator
 FROM mangas
-LEFT JOIN (
-    SELECT merged.manga_id,merged.merge_id
-    FROM merged
-    GROUP BY merged.merge_id
-) AS ME
+-- KMK -->
+JOIN merged AS ME
 ON ME.merge_id = mangas._id
+-- KMK <--
 JOIN chapters
 ON ME.manga_id = chapters.manga_id
 LEFT JOIN excluded_scanlators
 ON mangas._id = excluded_scanlators.manga_id
 AND chapters.scanlator = excluded_scanlators.scanlator
 WHERE favorite = 1 AND source = 6969
-AND date_fetch > date_added
-ORDER BY datefetch DESC;
+AND date_fetch > date_added;
 
 getRecentUpdates:
 SELECT *
 FROM updatesView
 WHERE dateUpload > :after
+-- KMK -->
+ORDER BY datefetch DESC
+-- KMK <--
 LIMIT :limit;
 
 getRecentUpdatesWithFilters:
@@ -81,6 +81,9 @@ AND (:bookmarked IS NULL OR bookmark = :bookmarked)
 AND (
     (excludedScanlator IS NULL OR :hideExcludedScanlators = 0)
 )
+-- KMK -->
+ORDER BY datefetch DESC
+-- KMK <--
 LIMIT :limit;
 
 getUpdatesByReadStatus:
@@ -88,4 +91,7 @@ SELECT *
 FROM updatesView
 WHERE read = :read
 AND dateUpload > :after
+-- KMK -->
+ORDER BY datefetch DESC
+-- KMK <--
 LIMIT :limit;

@@ -1,7 +1,6 @@
 package eu.kanade.tachiyomi.di
 
 import android.app.Application
-import androidx.core.content.ContextCompat
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.SQLiteDriver
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
@@ -34,6 +33,10 @@ import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.source.AndroidSourceManager
 import eu.kanade.tachiyomi.util.system.isDebugBuildType
 import exh.eh.EHentaiUpdateHelper
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoBuf
 import mihon.core.archive.CbzCrypto
@@ -106,7 +109,7 @@ class AppModule(val app: Application) : InjektModule {
                                     execSQL("PRAGMA journal_mode = WAL")
                                     execSQL("PRAGMA synchronous = NORMAL")
                                     execSQL("PRAGMA temp_store = MEMORY")
-                                    execSQL("PRAGMA cache_size = -8000")
+                                    execSQL("PRAGMA cache_size = -4000")
                                 }
                             }
                         }
@@ -208,13 +211,16 @@ class AppModule(val app: Application) : InjektModule {
         addSingletonFactory { ConnectionsManager() }
         // <-- AM (CONNECTIONS)
 
-        // Asynchronously init expensive components for a faster cold start
-        ContextCompat.getMainExecutor(app).execute {
+        // KMK -->
+        addSingletonFactory { GoogleDriveService(app) }
+
+        // Asynchronously init expensive components off the main thread for a faster cold start
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            get<Database>()
+
             get<NetworkHelper>()
 
             get<SourceManager>()
-
-            get<Database>()
 
             get<DownloadManager>()
 
@@ -222,7 +228,6 @@ class AppModule(val app: Application) : InjektModule {
             get<GetCustomMangaInfo>()
             // SY <--
         }
-
-        addSingletonFactory { GoogleDriveService(app) }
+        // KMK <--
     }
 }

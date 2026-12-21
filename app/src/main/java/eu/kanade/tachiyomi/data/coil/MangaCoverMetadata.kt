@@ -132,17 +132,25 @@ object MangaCoverMetadata {
 
         bitmap?.let {
             Palette.from(it).generate { palette ->
-                if (palette == null) return@generate
-                if (mangaCover.isMangaFavorite) {
-                    palette.dominantSwatch?.let { swatch ->
-                        mangaCover.dominantCoverColors = swatch.rgb to swatch.titleTextColor
-                        // KMK -->
-                        isDirty = true
-                        // KMK <--
+                // KMK -->
+                try {
+                    // KMK <--
+                    if (palette == null) return@generate
+                    if (mangaCover.isMangaFavorite) {
+                        palette.dominantSwatch?.let { swatch ->
+                            mangaCover.dominantCoverColors = swatch.rgb to swatch.titleTextColor
+                            // KMK -->
+                            isDirty = true
+                            // KMK <--
+                        }
                     }
+                    val vibrantCoverColor = palette.getBestColor() ?: return@generate
+                    mangaCover.vibrantCoverColor = vibrantCoverColor
+                    // KMK -->
+                } finally {
+                    if (!it.isRecycled) it.recycle()
                 }
-                val vibrantCoverColor = palette.getBestColor() ?: return@generate
-                mangaCover.vibrantCoverColor = vibrantCoverColor
+                // KMK <--
             }
         }
         if (mangaCover.isMangaFavorite && options.outWidth != -1 && options.outHeight != -1) {

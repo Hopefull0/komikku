@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -82,6 +83,9 @@ class AndroidSourceManager(
 
     init {
         scope.launch {
+            // KMK -->
+            extensionManager.isInitialized.first { it }
+            // KMK <--
             extensionManager.installedExtensionsFlow
                 // SY -->
                 .combine(exhPreferences.enableExhentai.changes()) { extensions, enableExhentai ->
@@ -179,22 +183,19 @@ class AndroidSourceManager(
         val newSource = if (this is HttpSource && delegate != null) {
             // KMK -->
             xLogD("Delegating source: %s (%s) -> %s!", name, id, delegate.newSourceClass.qualifiedName)
-            // KMK <--
             val enhancedSource = EnhancedHttpSource(
                 this,
-                delegate.newSourceClass.constructors.find { it.parameters.size == 2 }!!.call(this, context),
+                delegate.factory(this, context),
             )
 
-            // KMK -->
             delegatedSources[enhancedSource.originalSource.id] = DelegatedSource(
-                // KMK <--
                 enhancedSource.originalSource.name,
                 enhancedSource.originalSource.id,
-                // KMK -->
                 setOf(enhancedSource.originalSource.id),
-                // KMK <--
                 (enhancedSource.enhancedSource as DelegatedHttpSource)::class,
+                delegate.factory,
             )
+            // KMK <--
             enhancedSource
         } else {
             this
@@ -301,30 +302,35 @@ class AndroidSourceManager(
                 fillInSourceId,
                 PURURIN_IDS,
                 Pururin::class,
+                ::Pururin,
             ),
             DelegatedSource(
                 "MangaDex",
                 fillInSourceId,
                 MANGADEX_IDS,
                 MangaDex::class,
+                ::MangaDex,
             ),
             DelegatedSource(
                 "8Muses",
                 EIGHTMUSES_SOURCE_ID,
                 EIGHTMUSES_IDS,
                 EightMuses::class,
+                ::EightMuses,
             ),
             DelegatedSource(
                 "NHentai",
                 fillInSourceId,
                 NHENTAI_IDS,
                 NHentai::class,
+                ::NHentai,
             ),
             DelegatedSource(
                 "LANraragi",
                 fillInSourceId,
                 LANRARAGI_IDS,
                 Lanraragi::class,
+                ::Lanraragi,
             ),
         )
         // KMK <--
@@ -345,6 +351,9 @@ class AndroidSourceManager(
             val originalSourceIds: Set<Long>,
             // KMK <--
             val newSourceClass: KClass<out DelegatedHttpSource>,
+            // KMK -->
+            val factory: (HttpSource, Context) -> DelegatedHttpSource,
+            // KMK <--
         )
     }
 
